@@ -28,3 +28,7 @@ Windows push 流程分别运行系统及候选随附客户端。检查版本和�
 ## 托管凭证回归
 
 Windows CI 的 test-service.ps1 在一次性 SCM 实例中运行 vault-check。验证第一次初始化与下一次启动解密。encrypted_import 测试使用运行时临时生成的加密 Ed25519 文件，验证错误口令拒绝、源文件内容和属性不变，删除测试源文件，再通过 key-info 比对重启后的指纹。此处使用 CI 临时 SYSTEM 身份，正式安装专用账户、机器重启、ACL 异常矩阵仍待验证。
+
+## 真实 SSH 数据通道
+
+Windows CI 的 real_tunnels 为每次测试生成临时 Ed25519 身份、固定回环测试主机公钥，通过私有管道完成认证。系统与候选随附客户端均测试 SSH-L 和 SSH-R。SSH-L 真实建立本地监听并连接测试端回显通道。SSH-R 测试端接受远端申请并通过 forwarded-tcpip 发起回连。两方向均检查 A/B 字节往返。测试端不开放外部监听，不支持 shell。此项未覆盖真实远端防火墙、无人登录或服务重连。

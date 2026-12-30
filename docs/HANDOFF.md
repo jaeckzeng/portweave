@@ -10,3 +10,4 @@ feat/p1-service 的 fc167d0 已通过 [双平台 CI](https://github.com/jaeckzen
 e6866c3 在 Windows 实测 9.5p2 和 10.4p1 均连接私有管道，首帧不为身份查询。跟进探针解析 session-bind。尚未实现签名，不能标记 A30 通过。
 22c29c3 的 [Windows SSH 实测](https://github.com/jaeckzeng/portweave/actions/runs/52749932059) 确认系统 9.5p2 和候选 10.4p1 均使用 SSH_AUTH_SOCK 私有管道。空探针拒绝扩展后收到身份请求。后续实现真实 Agent 必须鉴权并校验连接及服务器身份，不能以探针代替安全实现。crates/service/src/dpapi.rs 是账户范围适配层，未集成受限 ACL、原生文件导入或服务重启。下一步继续 P1。
 feat/p1-service c83e10d 已通过 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52750826734)。cargo test --workspace --locked 14 项 Linux 核心通过。crates/core/src/agent.rs 是独立签名协议状态机，下一步用私有命名管道和实际双 OpenSSH 客户端验证端到端认证，再连接服务托管密钥。key-import --allow-unattended PATH 与 key-info ID 仅支持 Ed25519。未完成正式安装账户和实机验收。
+feat/p1-service 的 292ae48 已通过 [SSH-L/R 集成](https://github.com/jaeckzeng/portweave/actions/runs/52751338975)。新增 ManagedChild 和精简包复验见后续 push CI。下一步将可信程序路径、连接配置、主机 pin、托管凭证和 SSH worker 接入 SCM 管理接口。不可允许客户端指定可执行文件。继续 P1 至 P5，未到通知实机测试阶段。

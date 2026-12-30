@@ -87,8 +87,8 @@ fn real_tunnels() {
         let mut cmd = Command::new(&client);
         cmd.args(tunnel.arguments().unwrap()).current_dir(&work);
         pipe.configure(&mut cmd);
-        let mut ssh = Guard(cmd.spawn().unwrap());
-        pipe.serve(&mut ssh.0, agent, Duration::from_secs(12))
+        let mut ssh = portweave::process::ManagedChild::spawn(&mut cmd).unwrap();
+        pipe.serve(ssh.child(), agent, Duration::from_secs(12))
             .unwrap();
         let start = Instant::now();
         if let Some(s) = &socket {

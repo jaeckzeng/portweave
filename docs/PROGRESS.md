@@ -7,3 +7,4 @@ P1 多规则原型 fc167d0 已通过 Linux/Windows CI，含 Windows CLI 创建�
 P1 SSH 参数生成支持 L/R，Linux 12 项测试通过。两个客户端均连接了私有管道，初次探针未识别首帧，正在验证 session-bind。
 22c29c3 已验证两个 Windows 客户端均先发送 session-bind 再请求身份列表。新增账户范围 DPAPI 适配器及引用绑定、错误输入测试。
 P1 c83e10d 在 Windows CI 通过账户密钥库与加密 Ed25519 跨服务重启指纹校验。签名协议核心新增会话绑定和拒绝用例。
+292ae48 Windows CI 已通过两个客户端的受限 Agent 认证和 L/R 数据往返。服务重启凭证测试和数据通道测试目前独立。

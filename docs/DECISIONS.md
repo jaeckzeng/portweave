@@ -27,3 +27,7 @@
 密钥库采用系统 Known Folder 定位 ProgramData，父目录及 Secrets 目录在持有句柄期间拒绝删除共享。创建时显式设置仅服务账户可访问的受保护 DACL，并核验实际所有者及权限，拒绝重解析点。凭证 ID 来自系统随机源。用户侧导入 Ed25519，在本地解析和解密，须显式允许无人登录托管。管理管道仅向已验证的 SCM PID 发送固定长度二进制密钥帧，服务不接收导入文件路径或口令。
 
 私有 Agent 限制一次 SSH 会话，必须先验证预置主机密钥的 session-bind 签名。拒绝转发、换绑、非认证数据、其他用户或密钥、未知扩展及重复签名。真实客户端进程还需独立验证 PID。
+
+## Windows SSH 进程边界
+
+每个 ssh.exe 使用独立随机本地管道，仅允许当前账户且核对实际客户端 PID。管道限定包长和等待时间。进程签名前加入关闭即清理的 Windows Job Object。CI 通过 scripts/prepare-openssh.ps1 从固定发行压缩包选取 ssh.exe、libcrypto.dll、LICENSE.txt 和 NOTICE.txt，并分别校验散列。构建暂存目录不能直接作为服务信任目录。

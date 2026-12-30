@@ -5,12 +5,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 $dir = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
 New-Item -Type Directory $dir | Out-Null
-$archive = Join-Path $dir 'client.zip'
-Invoke-WebRequest 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip' -OutFile $archive
-if ((Get-FileHash $archive).Hash -ne 'b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957') {
-    throw 'Unexpected OpenSSH archive digest'
-}
-Expand-Archive $archive -DestinationPath $dir
+& "$PSScriptRoot/prepare-openssh.ps1" -Stage $dir
 $env:PYTHONNOUSERSITE = '1'
 python -m pip install --quiet paramiko==4.0.0
 if ($LASTEXITCODE) {throw 'Fixture dependency missing'}

@@ -7,3 +7,6 @@ pub mod vault;
 
 #[cfg(windows)]
 pub mod signing;
+
+#[cfg(windows)]
+pub mod process;
