@@ -4,3 +4,6 @@ pub mod dpapi;
 
 #[cfg(windows)]
 pub mod vault;
+
+#[cfg(windows)]
+pub mod signing;

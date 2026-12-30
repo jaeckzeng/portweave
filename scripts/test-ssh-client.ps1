@@ -70,3 +70,10 @@ foreach ($client in "$env:SystemRoot\System32\OpenSSH\ssh.exe","$dir\OpenSSH-Win
     }
 }
 if ($failures) {throw "$failures clients failed private agent compatibility checks"}
+
+foreach ($client in "$env:SystemRoot\System32\OpenSSH\ssh.exe","$dir\OpenSSH-Win64\ssh.exe") {
+    $env:PW_TEST_CLIENT = $client
+    & $client -V
+    cargo test --locked -p portweave --test ssh -- --ignored --nocapture
+    if ($LASTEXITCODE) { throw 'Authenticated SSH tunnel verification failed' }
+}
