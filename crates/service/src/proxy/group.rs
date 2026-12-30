@@ -53,7 +53,7 @@ pub(crate) fn priority(guid: u128) -> R<u32> {
     raw.map_or(Ok(100), |v| v.parse().map_err(|_| Failure::Invalid))
 }
 fn run(
-    port: u16,
+    port: Entry,
     configured: bool,
     mut group: Group,
     cache: Cache,
@@ -116,7 +116,7 @@ fn run(
         let choice = scheduler.select(&group, now, &choices);
         let selected = choice.map(|i| &group.candidates[i]);
         let r = Rule {
-            listen: endpoint(port),
+            listen: port.address(),
             target: selected.unwrap_or(&group.candidates[0]).target.into(),
         };
         let enabled = choice.is_some();
@@ -155,7 +155,12 @@ fn run(
             }
         }
         let observed = match before {
-            Ok((text, _)) => text,
+            Ok((text, _)) => {
+                if text.contains("external=true") {
+                    failure = Some(Failure::Conflict)
+                }
+                text
+            }
             Err(e) => {
                 failure = Some(e);
                 "observed=unknown config_state=Unknown listener_ready=unknown".into()
@@ -210,7 +215,7 @@ fn run(
     }
 }
 impl Manager {
-    pub(super) fn spawn_group(&mut self, port: u16, enabled: bool, g: Group) -> R<()> {
+    pub(super) fn spawn_group(&mut self, port: Entry, enabled: bool, g: Group) -> R<()> {
         let wifi = g
             .candidates
             .iter()
@@ -238,7 +243,7 @@ impl Manager {
     }
     pub(super) fn group_command(
         &mut self,
-        port: u16,
+        port: Entry,
         op: &str,
         args: &[&str],
         stored: Option<&str>,
@@ -272,7 +277,7 @@ impl Manager {
                 };
                 let group = text.parse::<Group>().map_err(|_| Failure::Invalid)?;
                 let r = Rule {
-                    listen: endpoint(port),
+                    listen: port.address(),
                     target: group.candidates[0].target.into(),
                 };
                 if observe(r, false)?.1 {
@@ -290,12 +295,12 @@ impl Manager {
         };
         let group = text.parse::<Group>().map_err(|_| Failure::Invalid)?;
         if group.candidates.iter().any(|c| {
-            SocketAddr::from(c.target) == endpoint(port)
+            mapping(&format!("{port} {}", c.target)).is_err()
                 || (op == "group" && !self.inventory.cache.validate(&c.binding))
         }) {
             return Err(Failure::Invalid);
         }
-        if op != "disable" && crate::tunnels::reserves(endpoint(port)).map_err(|_| Failure::Read)? {
+        if op != "disable" && crate::tunnels::reserves(port.address()).map_err(|_| Failure::Read)? {
             return Err(Failure::Conflict);
         }
         let (key, _) = root()?
@@ -314,7 +319,7 @@ impl Manager {
                     && snapshot
                         .listeners
                         .iter()
-                        .any(|s| overlaps(*s, endpoint(port))))
+                        .any(|s| overlaps(*s, port.address())))
             {
                 return Err(Failure::Conflict);
             }

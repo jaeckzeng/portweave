@@ -289,3 +289,68 @@ fn wildcard_and_separate_addresses() {
     assert!(!overlaps(a, "127.0.0.2:1234".parse().unwrap()));
     assert!(!overlaps(a, "0.0.0.0:1235".parse().unwrap()));
 }
+
+/// Bare ports retain the original loopback storage key. All other listeners
+/// carry their address in configuration, ownership records and access grants.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(untagged)]
+pub enum Entry {
+    Local(u16),
+    Explicit(std::net::SocketAddrV4),
+}
+impl Entry {
+    pub fn new(addr: SocketAddr) -> Option<Self> {
+        let SocketAddr::V4(a) = addr else { return None };
+        if a.port() == 0 || a.ip().is_multicast() || a.ip().is_broadcast() {
+            return None;
+        }
+        Some(if *a.ip() == std::net::Ipv4Addr::LOCALHOST {
+            Self::Local(a.port())
+        } else {
+            Self::Explicit(a)
+        })
+    }
+    pub fn address(self) -> SocketAddr {
+        match self {
+            Self::Local(port) => (std::net::Ipv4Addr::LOCALHOST, port).into(),
+            Self::Explicit(addr) => addr.into(),
+        }
+    }
+    pub fn resource(self) -> String {
+        self.to_string().replace(':', "@")
+    }
+}
+impl std::str::FromStr for Entry {
+    type Err = Failure;
+    fn from_str(word: &str) -> Result<Self, Failure> {
+        let a = if let Ok(port) = word.parse::<u16>() {
+            (std::net::Ipv4Addr::LOCALHOST, port).into()
+        } else {
+            word.parse().map_err(|_| Failure::Invalid)?
+        };
+        Self::new(a).ok_or(Failure::Invalid)
+    }
+}
+impl std::fmt::Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local(p) => write!(f, "{p}"),
+            Self::Explicit(addr) => write!(f, "{addr}"),
+        }
+    }
+}
+#[test]
+fn entry_storage_keeps_addresses_distinct() {
+    let wildcard = "0.0.0.0:8080".parse::<Entry>().unwrap();
+    assert_eq!(wildcard.resource(), "0.0.0.0@8080");
+    assert_eq!(
+        "127.0.0.1:8080".parse::<Entry>().unwrap().to_string(),
+        "8080"
+    );
+    assert_ne!(wildcard, Entry::Local(8080));
+    for invalid in ["0", "224.0.0.1:90", "1.2.3.4:0", "[::1]:22"] {
+        assert!(invalid.parse::<Entry>().is_err())
+    }
+}

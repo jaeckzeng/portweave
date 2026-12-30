@@ -1,4 +1,5 @@
 <script>
+  import { entry, socket } from "./state.js";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Service from "./Service.svelte";
@@ -74,7 +75,7 @@
   let pr = $derived(profiles.find((p) => p.name === profile));
   let preview = $derived({
     kind,
-    listen: kind === "Windows" ? "127.0.0.1:" + listen : listen,
+    listen: kind === "Windows" ? socket(listen) : listen,
     target,
     left: kind === "SSH-R" ? pr?.host || "远程" : "本机",
     right: kind === "SSH-L" ? pr?.host || "远程" : "本机",
@@ -192,8 +193,7 @@
     kind = row?.kind || "Windows";
     name = row?.name || "";
     profile = row?.profile || profiles[0]?.name || "";
-    listen =
-      kind === "Windows" ? row?.listen.split(":").at(-1) || "" : row.listen;
+    listen = kind === "Windows" ? entry(row?.listen) : row.listen;
     target = row?.target || "";
     formError = "";
     editor.showModal();
@@ -206,9 +206,7 @@
     if (
       kind === "Windows" &&
       !editing &&
-      rows.some(
-        (r) => r.listen === "127.0.0.1:" + listen && r.kind === "Windows",
-      )
+      rows.some((r) => r.listen === socket(listen) && r.kind === "Windows")
     ) {
       formError = "该入口已存在，请选择已有规则编辑";
       return;
@@ -247,7 +245,7 @@
             target,
           ];
     if (await run(words)) {
-      selected = kind === "Windows" ? "tcp/127.0.0.1:" + listen : "ssh/" + name;
+      selected = kind === "Windows" ? "tcp/" + socket(listen) : "ssh/" + name;
       editor.close();
     }
   }
@@ -422,11 +420,7 @@
             disabled={pending}
             value={current.group}
             onchange={(e) =>
-              run([
-                "mode",
-                current.listen.split(":").at(-1),
-                e.currentTarget.value,
-              ])}
+              run(["mode", entry(current.listen), e.currentTarget.value])}
           >
             <option value="auto">自动优先级</option><option value="hold">
               保持当前
@@ -534,7 +528,7 @@
       </label>
     {/if}
     <label>
-      {kind === "Windows" ? "本机回环监听端口" : "监听 IP:端口"}<input
+      {kind === "Windows" ? "监听端口或 IPv4:端口" : "监听 IP:端口"}<input
         required
         disabled={editing && kind === "Windows"}
         bind:value={listen}
@@ -588,6 +582,12 @@
           始终验证系统实际出口。条件失效时撤销转发。解除绑定须先停用规则。
         </small>
       {/if}
+    {/if}
+    {#if listen.includes(":") && !listen.startsWith("127.")}
+      <p class="danger">
+        非回环监听可能允许其他设备访问。MCP
+        白名单不保护此入口，请检查业务防火墙。
+      </p>
     {/if}
     <Topology row={preview} preview />
     {#if formError}<p class="danger">{formError}</p>{/if}

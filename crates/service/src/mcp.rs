@@ -1,5 +1,6 @@
 //! Local administration and read-only network serving have separate entry points.
 //! No network worker has a service manager, registry or control pipe handle.
+use portweave_core::portproxy::Entry;
 use portweave_core::{
     mcp::{self, view::Snapshot, Endpoint, Settings},
     network::hex,
@@ -192,7 +193,10 @@ impl Manager {
         let mut next = self.policy.clone();
         let id = match args.as_slice() {
             ["remove" | "group", port, ..] => {
-                let port = port.parse::<u16>().map_err(|_| "invalid port")?;
+                let port = port
+                    .parse::<Entry>()
+                    .map_err(|_| "invalid port")?
+                    .resource();
                 next.grants
                     .retain(|k| !k.starts_with(&format!("candidate:{port}:")));
                 next.grants.remove(&format!("group:{port}"));
@@ -347,7 +351,11 @@ fn valid_id(id: &str) -> bool {
             && n.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
     };
-    let port = |n: &str| n.parse::<u16>().is_ok_and(|p| p != 0 && p.to_string() == n);
+    let port = |n: &str| {
+        n.replace('@', ":")
+            .parse::<Entry>()
+            .is_ok_and(|p| p.resource() == n)
+    };
     match id.split(':').collect::<Vec<_>>().as_slice() {
         ["nic", g] => g.len() == 32 && g.bytes().all(|b| b.is_ascii_hexdigit()),
         ["tcp" | "group", p] => port(p),
@@ -370,7 +378,10 @@ fn exists(frame: &Snapshot, id: &str) -> bool {
             .skip(1)
             .any(|l| l.split_whitespace().next() == Some(*name)),
         [kind, port, rest @ ..] => frame.rules.lines().skip(1).any(|l| {
-            if !l.starts_with(&format!("127.0.0.1:{port} ")) || !l.contains(" configured=") {
+            let Ok(addr) = port.replace('@', ":").parse::<Entry>() else {
+                return false;
+            };
+            if !l.starts_with(&format!("{} ", addr.address())) || !l.contains(" configured=") {
                 return false;
             }
             let candidates = l

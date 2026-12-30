@@ -1,4 +1,4 @@
-//! IPv4 rules with loopback listeners. Only the SCM process calls this adapter.
+//! IPv4 rules with explicit listeners. Only the SCM process calls this adapter.
 mod group;
 use crate::inventory::{Cache, Inventory};
 pub(crate) use group::priority;
@@ -23,7 +23,7 @@ use winreg::{enums::*, types::FromRegValue, RegKey};
 type R<T> = Result<T, Failure>;
 struct System {
     key: RegKey,
-    port: u16,
+    port: Entry,
     revision: u64,
 }
 
@@ -39,7 +39,7 @@ fn mapping(text: &str) -> R<Rule> {
             .ok_or(Failure::Invalid)
     };
     let r = Rule {
-        listen: endpoint(port(l)?),
+        listen: l.parse::<Entry>()?.address(),
         target: if t.contains(':') {
             let addr = t
                 .parse::<std::net::SocketAddrV4>()
@@ -56,7 +56,11 @@ fn mapping(text: &str) -> R<Rule> {
             endpoint(port(t)?)
         },
     };
-    if r.listen == r.target {
+    if r.listen == r.target
+        || (r.listen.ip().is_unspecified()
+            && r.listen.port() == r.target.port()
+            && r.target.ip().is_loopback())
+    {
         return Err(Failure::Invalid);
     }
     Ok(r)
@@ -117,7 +121,7 @@ fn deploy(key: RegKey, desired: Option<Rule>) -> R<&'static str> {
     };
     let mut sys = System {
         key,
-        port: rule.listen.port(),
+        port: Entry::new(rule.listen).ok_or(Failure::Invalid)?,
         revision,
     };
     let previous = old.map_or(Ownership::Untracked, Ownership::Confirmed);
@@ -205,15 +209,21 @@ impl System {
             for pair in key.enum_values() {
                 let (name, data) = pair.map_err(|_| Failure::Read)?;
                 let (host, p) = name.rsplit_once('/').ok_or(Failure::Read)?;
-                if p.parse::<u16>().map_err(|_| Failure::Read)? != self.port {
+                if p.parse::<u16>().map_err(|_| Failure::Read)? != self.port.address().port() {
                     continue;
                 }
-                if family != "v4tov4" || host != "127.0.0.1" {
+                let addr = format!("{host}:{p}")
+                    .parse::<SocketAddr>()
+                    .map_err(|_| Failure::Conflict)?;
+                if !overlaps(addr, self.port.address()) {
+                    continue;
+                }
+                if family != "v4tov4" {
                     return Err(Failure::Conflict);
                 }
                 let target = String::from_reg_value(&data).map_err(|_| Failure::Read)?;
                 let port = target.replace('/', ":");
-                result.push(mapping(&format!("{p} {port}")).map_err(|_| Failure::Conflict)?);
+                result.push(mapping(&format!("{addr} {port}")).map_err(|_| Failure::Conflict)?);
             }
         }
         Ok(result)
@@ -234,13 +244,8 @@ fn netsh(change: Change) -> R<()> {
     let root = String::from_utf16(&dir[..n]).map_err(|_| Failure::Invalid)?;
     let mut cmd = Command::new(format!(r"{root}\netsh.exe"));
     cmd.current_dir(root)
-        .args([
-            "interface",
-            "portproxy",
-            action,
-            "v4tov4",
-            "listenaddress=127.0.0.1",
-        ])
+        .args(["interface", "portproxy", action, "v4tov4"])
+        .arg(format!("listenaddress={}", r.listen.ip()))
         .arg(format!("listenport={}", r.listen.port()));
     if action == "add" {
         cmd.arg(format!("connectaddress={}", r.target.ip()))
@@ -277,7 +282,7 @@ impl Backend for System {
             ..Default::default()
         };
         for (addr, owner) in listeners()? {
-            if addr.port() != self.port {
+            if !overlaps(addr, self.port.address()) {
                 continue;
             }
             snap.listeners.push(addr);
@@ -340,7 +345,7 @@ impl Worker {
 }
 pub struct Manager {
     inventory: Inventory,
-    workers: BTreeMap<u16, Worker>,
+    workers: BTreeMap<Entry, Worker>,
 }
 impl Drop for Manager {
     fn drop(&mut self) {
@@ -358,7 +363,7 @@ fn root() -> R<RegKey> {
         .map(|x| x.0)
         .map_err(|_| Failure::Journal)
 }
-fn load(key: &RegKey, port: u16) -> R<(Rule, bool, Option<Binding>)> {
+fn load(key: &RegKey, port: Entry) -> R<(Rule, bool, Option<Binding>)> {
     let text = value(key, "Config")?.ok_or(Failure::Invalid)?;
     let (flag, target) = text.split_once(' ').ok_or(Failure::Invalid)?;
     let enabled = match flag {
@@ -372,7 +377,7 @@ fn load(key: &RegKey, port: u16) -> R<(Rule, bool, Option<Binding>)> {
     };
     Ok((mapping(&format!("{port} {target}"))?, enabled, binding))
 }
-fn open(port: u16) -> R<RegKey> {
+fn open(port: Entry) -> R<RegKey> {
     root()?
         .open_subkey_with_flags(port.to_string(), KEY_READ | KEY_SET_VALUE)
         .map_err(|_| Failure::Read)
@@ -386,12 +391,11 @@ pub(crate) fn check_ssh_entry(addr: SocketAddr) -> R<()> {
             .map(|_| ())
             .map_err(|_| Failure::Conflict);
     }
-    let port = addr.port();
-    if overlaps(addr, endpoint(port)) {
-        match root()?.open_subkey(port.to_string()) {
-            Ok(key) if value(&key, "Config")?.is_some() => return Err(Failure::Conflict),
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Read),
-            _ => (),
+    let port = Entry::new(addr).ok_or(Failure::Invalid)?;
+    for key in root()?.enum_keys() {
+        let other = key.map_err(|_| Failure::Read)?.parse::<Entry>()?;
+        if overlaps(addr, other.address()) && value(&open(other)?, "Config")?.is_some() {
+            return Err(Failure::Conflict);
         }
     }
     if listeners()?.iter().any(|(bound, _)| overlaps(*bound, addr)) {
@@ -408,7 +412,7 @@ pub(crate) fn check_ssh_entry(addr: SocketAddr) -> R<()> {
     Ok(())
 }
 fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
-    let port = r.listen.port();
+    let port = Entry::new(r.listen).expect("validated IPv4 listener");
     let key = open(port)?;
     let (revision, old) = journal(&key)?;
     if old.is_some_and(|o| o.listen != r.listen) {
@@ -421,19 +425,20 @@ fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
     };
     let snap = sys.read()?;
     let observed = snap.mappings.first().copied();
-    if observed.is_some() && observed != old {
+    if snap.mappings.len() > 1 {
         return Err(Failure::Conflict);
     }
     let desired = enabled.then_some(r);
-    let ready = snap.verified.contains(&r);
+    let external = observed.is_some() && observed != old;
+    let ready = !external && snap.verified.contains(&r);
     let state = portweave_core::compare(desired, portweave_core::Observation::Read(observed));
     let target = observed
         .map(|m| m.target.to_string())
         .unwrap_or_else(|| "none".into());
-    let needs_repair = desired != observed || (enabled && !ready) || old != desired;
+    let needs_repair = external || desired != observed || (enabled && !ready) || old != desired;
     Ok((
         format!(
-            "observed={target} config_state={state:?} listener_ready={ready} revision={revision}"
+            "observed={target} config_state={state:?} listener_ready={ready} revision={revision} external={external}"
         ),
         needs_repair,
     ))
@@ -446,7 +451,7 @@ fn monitor(
     rx: mpsc::Receiver<()>,
     state: Arc<Mutex<String>>,
 ) {
-    let port = r.listen.port();
+    let port = Entry::new(r.listen).expect("validated IPv4 listener");
     let mut next = Instant::now();
     let mut delay = 1;
     let mut startup = true;
@@ -493,6 +498,9 @@ fn monitor(
         }
         let text = match before {
             Ok((line, needs)) => {
+                if line.contains("external=true") {
+                    error = Some(Failure::Conflict)
+                }
                 if !needs && !startup {
                     error = None;
                 }
@@ -536,8 +544,13 @@ impl Manager {
         };
         for entry in root()?.enum_keys() {
             let name = entry.map_err(|_| Failure::Read)?;
-            let port = name.parse::<u16>().map_err(|_| Failure::Invalid)?;
-            if port.to_string() != name || port == 0 {
+            let port = name.parse::<Entry>()?;
+            if port.to_string() != name
+                || manager
+                    .workers
+                    .keys()
+                    .any(|other| overlaps(other.address(), port.address()))
+            {
                 return Err(Failure::Invalid);
             }
             let key = open(port)?;
@@ -581,7 +594,7 @@ impl Manager {
             .spawn(move || monitor(r, enabled, binding, cache, rx, output))
             .map_err(|_| Failure::Read)?;
         self.workers.insert(
-            r.listen.port(),
+            Entry::new(r.listen).ok_or(Failure::Invalid)?,
             Worker {
                 wifi,
                 stop,
@@ -602,10 +615,7 @@ impl Manager {
         self.update_demand(false);
         let mut result = Ok(());
         for entry in root()?.enum_keys() {
-            let port = entry
-                .map_err(|_| Failure::Read)?
-                .parse::<u16>()
-                .map_err(|_| Failure::Invalid)?;
+            let port = entry.map_err(|_| Failure::Read)?.parse::<Entry>()?;
             let attempt = (|| {
                 let key = open(port)?;
                 if let Some(text) = value(&key, "Config")? {
@@ -614,7 +624,7 @@ impl Manager {
                         key.set_value("Config", &format!("off {spec}"))
                             .map_err(|_| Failure::Journal)?;
                     }
-                    if journal(&key)?.1.is_some_and(|r| r.listen != endpoint(port)) {
+                    if journal(&key)?.1.is_some_and(|r| r.listen != port.address()) {
                         return Err(Failure::Uncertain);
                     }
                     deploy(key, None)?;
@@ -671,18 +681,21 @@ impl Manager {
                 } else {
                     w.state.lock().map_err(|_| Failure::Read)?.clone()
                 };
-                out.push_str(&format!("\n127.0.0.1:{port} {state}"));
+                out.push_str(&format!("\n{} {state}", port.address()));
             }
             return Ok(out);
         }
         let [op, listen, rest @ ..] = parts.as_slice() else {
             return Err(Failure::Invalid);
         };
-        let port = listen
-            .parse::<u16>()
-            .ok()
-            .filter(|x| *x > 0)
-            .ok_or(Failure::Invalid)?;
+        let port = listen.parse::<Entry>()?;
+        if self
+            .workers
+            .keys()
+            .any(|k| *k != port && overlaps(k.address(), port.address()))
+        {
+            return Err(Failure::Conflict);
+        }
         let current = match root()?.open_subkey(port.to_string()) {
             Ok(key) => value(&key, "Config")?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -699,7 +712,7 @@ impl Manager {
         }
         let (r, enabled, binding) = match (*op, rest) {
             ("restore-rule", [target, raw]) => {
-                if crate::tunnels::reserves(endpoint(port)).map_err(|_| Failure::Read)? {
+                if crate::tunnels::reserves(port.address()).map_err(|_| Failure::Read)? {
                     return Err(Failure::Conflict);
                 }
                 let binding = if *raw == "-" {
@@ -807,13 +820,13 @@ impl Manager {
 mod tests {
     use super::*;
     #[test]
-    fn loopback_only_distinct_numeric_ports() {
+    fn distinct_numeric_ports() {
         for input in [
             "0 80",
             "80 80",
             "80 65536",
             "80 -1",
-            "127.0.0.1:80 21",
+            "0.0.0.0:80 80",
             "80 81 extra",
             "80 81&whoami",
             "80 82\n",

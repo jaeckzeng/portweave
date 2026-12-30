@@ -130,7 +130,7 @@ export function parse(text, now = Date.now()) {
 export function action(row, verb) {
   const tcp = row.kind === "Windows";
   return tcp
-    ? [verb, row.listen.split(":").at(-1)]
+    ? [verb, entry(row.listen)]
     : [
         "ssh",
         { enable: "start", disable: "stop", remove: "remove" }[verb],
@@ -248,4 +248,11 @@ export function reachability(value) {
       unknown: "未知",
     }[value] || "未探测"
   );
+}
+
+export function entry(value) {
+  return value?.replace(/^127\.0\.0\.1:/, "") || "";
+}
+export function socket(value) {
+  return value.includes(":") ? value : "127.0.0.1:" + value;
 }

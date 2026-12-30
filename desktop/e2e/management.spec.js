@@ -176,7 +176,7 @@ test("group inline candidate status, mode changes and editing preview", async ({
     .toContain("mode 8554 lock:backup");
   await page.getByRole("button", { name: "新建互斥组" }).click();
   const ui = page.locator("dialog[open]");
-  await ui.getByLabel("共享回环端口").fill("9123");
+  await ui.getByLabel("共享监听入口").fill("9123");
   for (let i = 0; i < 2; i++) {
     const item = ui.locator("fieldset").nth(i);
     await item.getByLabel("目标 IP:端口").fill("192.0.2." + (i + 3) + ":80");

@@ -81,7 +81,14 @@ impl Snapshot {
             let fields = attrs(words);
             let f = |k: &str| fields.get(k).copied().unwrap_or("");
             let group = fields.contains_key("group");
-            let id = format!("{}:{}", if group { "group" } else { "tcp" }, addr.port());
+            let Some(listener) = crate::portproxy::Entry::new(addr) else {
+                continue;
+            };
+            let id = format!(
+                "{}:{}",
+                if group { "group" } else { "tcp" },
+                listener.resource()
+            );
             if !s.grants.contains(&id) {
                 continue;
             }
@@ -106,7 +113,7 @@ impl Snapshot {
                 let [name, target, network, _, priority, reason, health] = parts.as_slice() else {
                     continue;
                 };
-                let grant = format!("candidate:{}:{name}", addr.port());
+                let grant = format!("candidate:{}:{name}", listener.resource());
                 if !s.grants.contains(&grant) {
                     continue;
                 }
@@ -124,12 +131,15 @@ impl Snapshot {
             }
             let target = show.then(|| socket(f("configured"))).flatten();
             let desired = show.then(|| socket(f("desired"))).flatten();
-            let observed =
-                if state == "matched" && desired.is_some() && socket(f("observed")) == desired {
-                    desired
-                } else {
-                    None
-                };
+            let observed = if f("external") != "true"
+                && state == "matched"
+                && desired.is_some()
+                && socket(f("observed")) == desired
+            {
+                desired
+            } else {
+                None
+            };
             let ready = if stale {
                 None
             } else {

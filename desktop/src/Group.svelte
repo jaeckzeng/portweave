@@ -1,5 +1,5 @@
 <script>
-  import { encode } from "./state.js";
+  import { encode, entry, socket } from "./state.js";
   let { network, run, disabled, row = null, rows = [] } = $props();
   let dialog = $state(),
     port = $state(""),
@@ -21,7 +21,7 @@
     });
   }
   function show() {
-    port = row?.listen.split(":").at(-1) || "";
+    port = entry(row?.listen);
     mode = row?.group || "auto";
     candidates =
       row?.candidates.map((c) => ({
@@ -42,7 +42,7 @@
   async function save() {
     if (
       !row &&
-      rows.some((r) => r.kind === "Windows" && r.listen === "127.0.0.1:" + port)
+      rows.some((r) => r.kind === "Windows" && r.listen === socket(port))
     ) {
       error = "该入口已存在";
       return;
@@ -84,10 +84,10 @@
   >
     <h2>{row ? "编辑互斥组" : "新建互斥组"}</h2>
     <label>
-      共享回环端口<input
+      共享监听入口<input
         required
-        pattern="[1-9][0-9]*"
-        maxlength="5"
+        placeholder="端口或 IPv4:端口"
+        maxlength="21"
         bind:value={port}
         disabled={!!row}
       />
@@ -153,9 +153,12 @@
       </fieldset>
     {/each}
     <button type="button" onclick={add}>＋ 增加候选</button>
+    {#if port.includes(":") && !port.startsWith("127.")}
+      <p class="danger">非回环端口可能向其他设备开放，请检查业务防火墙。</p>
+    {/if}
     <h3>配置预览 · 尚未部署</h3>
     {#each candidates as c}<p>
-        本机 127.0.0.1:{port || "—"} → {c.id} · {options.find(
+        本机 {socket(port || "—")} → {c.id} · {options.find(
           (n) => n.id === c.adapter,
         )?.name || "未选择"} → {c.target || "—"}
       </p>{/each}

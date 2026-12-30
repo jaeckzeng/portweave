@@ -123,6 +123,8 @@ try {
     Wait-Rule $entry 'true'
     Wait-Rule $other 'true'
     & "$PSScriptRoot/test-mcp.ps1" -Exe $exe -Entry $entry
+    & $exe set "0.0.0.0:$entry" "127.0.0.1:$port" 2>$null
+    if (!$LASTEXITCODE) { throw 'Wildcard overlapped loopback entry' }
     $inventory = @(Invoke-Rule @('interfaces'))
     if ($inventory[0] -notmatch '^interfaces wifi=false ') { throw 'Unexpected default Wi-Fi policy' }
     $loop = @($inventory -match ' type=loopback .*addresses=.*127\.0\.0\.1/')

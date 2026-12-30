@@ -1,4 +1,5 @@
 //! Portable, credential-free rule settings. Explicitly list exported fields.
+use crate::portproxy::Entry;
 use crate::{network::Binding, schedule::Group};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -26,13 +27,13 @@ struct Profile {
 #[serde(deny_unknown_fields, tag = "type", rename_all = "snake_case")]
 enum Rule {
     Windows {
-        port: u16,
+        port: Entry,
         target: SocketAddr,
         binding: Option<String>,
         enabled: bool,
     },
     Group {
-        port: u16,
+        port: Entry,
         mode: String,
         candidates: Vec<String>,
         enabled: bool,
@@ -90,11 +91,12 @@ impl Backup {
         }
         for row in windows.lines() {
             let mut cols = row.split_whitespace();
-            let port = cols
-                .next()
-                .and_then(|s| s.parse::<SocketAddr>().ok())
-                .ok_or("invalid listener")?
-                .port();
+            let port = Entry::new(
+                cols.next()
+                    .and_then(|s| s.parse::<SocketAddr>().ok())
+                    .ok_or("invalid listener")?,
+            )
+            .ok_or("invalid listener")?;
             let attrs = cols
                 .filter_map(|s| s.split_once('='))
                 .collect::<BTreeMap<_, _>>();
@@ -199,7 +201,10 @@ impl Backup {
                     binding,
                     ..
                 } => {
-                    if !target.is_ipv4() || port == 0 || target.port() == 0 {
+                    if !target.is_ipv4()
+                        || Entry::new(port.address()) != Some(port)
+                        || target.port() == 0
+                    {
                         return Err("invalid port or address");
                     }
                     let value = if let Some(raw) = binding {
@@ -215,7 +220,7 @@ impl Backup {
                     candidates,
                     ..
                 } => {
-                    if port == 0
+                    if Entry::new(port.address()) != Some(port)
                         || mode.bytes().any(|c| !c.is_ascii_graphic())
                         || candidates
                             .iter()
