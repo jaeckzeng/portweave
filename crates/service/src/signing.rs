@@ -75,17 +75,21 @@ impl PrivatePipe {
             .env_remove("SSH_ASKPASS")
             .env("SSH_ASKPASS_REQUIRE", "never");
     }
-    pub fn serve(
+    pub fn serve(self, child: &mut Child, agent: Agent, timeout: Duration) -> io::Result<()> {
+        self.serve_until(child, agent, timeout, || false)
+    }
+    pub fn serve_until(
         mut self,
         child: &mut Child,
         mut agent: Agent,
         timeout: Duration,
+        cancelled: impl Fn() -> bool,
     ) -> io::Result<()> {
         let raw = self.file.as_raw_handle();
         let start = Instant::now();
         let mut connected = false;
         let mut size = None;
-        while start.elapsed() < timeout {
+        while start.elapsed() < timeout && !cancelled() {
             if child.try_wait()?.is_some() {
                 return Err(io::Error::other("SSH exited before signing"));
             }
@@ -137,7 +141,7 @@ impl PrivatePipe {
             self.file.write_all(&frame)?;
             if answer[0] == 14 {
                 // Keep the response available until ssh.exe has read it and closed its end.
-                while start.elapsed() < timeout {
+                while start.elapsed() < timeout && !cancelled() {
                     if unsafe {
                         PeekNamedPipe(raw, null_mut(), 0, null_mut(), &mut available, null_mut())
                     } == 0

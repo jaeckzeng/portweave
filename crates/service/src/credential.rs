@@ -84,12 +84,16 @@ pub fn store(payload: &[u8]) -> Result<String> {
     let id = vault.store(Zeroizing::new(payload[..64].to_vec()))?;
     Ok(description(id, pair))
 }
-pub fn info(text: &str) -> Result<String> {
+pub fn load(text: &str) -> Result<([u8; 16], Ed25519Keypair)> {
     if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid credential ID".into());
     }
     let id = u128::from_str_radix(text, 16)?.to_be_bytes();
     let pair = decode(&Vault::service()?.load(&id)?)?;
+    Ok((id, pair))
+}
+pub fn info(text: &str) -> Result<String> {
+    let (id, pair) = load(text)?;
     Ok(description(id, pair))
 }
 
@@ -136,6 +140,7 @@ mod tests {
         drop(file);
         let before = std::fs::metadata(&path).unwrap().file_attributes();
         assert!(import_with(&path, || Ok(Zeroizing::new("wrong".into()))).is_err());
+        println!("identity {}", key.public_key().to_openssh().unwrap());
         println!("expected {}", key.public_key().fingerprint(HashAlg::Sha256));
         import_with(&path, || Ok(password)).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().file_attributes(), before);

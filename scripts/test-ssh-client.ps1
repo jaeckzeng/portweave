@@ -72,3 +72,9 @@ foreach ($client in "$env:SystemRoot\System32\OpenSSH\ssh.exe","$dir\OpenSSH-Win
     cargo test --locked -p portweave --test ssh -- --ignored --nocapture
     if ($LASTEXITCODE) { throw 'Authenticated SSH tunnel verification failed' }
 }
+
+# Stage only the verified files for an isolated SCM test, never on a user computer.
+$install = Join-Path $env:ProgramFiles 'PortWeave'
+if (Test-Path $install) { throw 'Unexpected installation on disposable runner' }
+New-Item -Type Directory $install | Out-Null
+Copy-Item -Recurse "$dir/OpenSSH-Win64" $install

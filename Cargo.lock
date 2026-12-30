@@ -547,6 +547,7 @@ dependencies = [
  "portweave-core",
  "rand_core",
  "rpassword",
+ "sha2",
  "ssh-key",
  "windows-service",
  "windows-sys 0.61.2",

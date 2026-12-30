@@ -272,6 +272,47 @@ impl Vault {
     }
 }
 
+/// Per-launch, private known_hosts directory. Contains only the pinned public host key.
+pub struct HostDirectory {
+    path: PathBuf,
+    folder: Option<File>,
+    _vault: Vault,
+}
+impl HostDirectory {
+    pub fn create(line: &str) -> Result<Self> {
+        if line.chars().any(char::is_control) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let vault = Vault::service()?;
+        let path = vault.path.parent().unwrap().join(format!(
+            "session-{:032x}",
+            u128::from_be_bytes(random_id()?)
+        ));
+        let folder = vault.policy.directory(&path)?;
+        let session = Self {
+            path,
+            folder: Some(folder),
+            _vault: vault,
+        };
+        let mut hosts = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(session.path.join("hosts"))?;
+        writeln!(hosts, "{line}")?;
+        Ok(session)
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+impl Drop for HostDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.path.join("hosts"));
+        self.folder.take();
+        let _ = std::fs::remove_dir(&self.path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

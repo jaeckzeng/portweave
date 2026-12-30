@@ -20,6 +20,7 @@ try {
             if ($summary.Count -ne 1 -or $fingerprint.Count -ne 1 -or ($summary[0].Split(' ')[3] -cne $fingerprint[0].Split(' ')[1])) {
                 throw 'Incorrect imported fingerprint'
             }
+            $identity = @($capture -match "^identity ssh-ed25519 ")[0].Substring(9)
             $reference = $summary[0].Split(' ')[1]
         } else {
             $restored = & $exe key-info $reference
@@ -132,6 +133,7 @@ try {
         Invoke-Rule @('remove',"$p")
     }
     if ((Invoke-Rule @('list')) -ne 'rules') { throw 'Residual config' }
+    & "$PSScriptRoot/test-managed-ssh.ps1" -Exe $exe -Reference $reference -Identity $identity
     Stop-Service PortWeave
 } finally {
     $svc.Refresh()

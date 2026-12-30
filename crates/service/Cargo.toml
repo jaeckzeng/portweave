@@ -8,6 +8,7 @@ publish = false
 portweave-core = {path="../core"}
 winreg = "0.55"
 zeroize = "1.8"
+sha2 = "0.10"
 ssh-key = { version="0.6.7", features=["ed25519","encryption"] }
 rpassword = "7.4"
 windows-service = "0.8"

@@ -31,9 +31,9 @@ use windows_sys::{
 };
 
 const NAME: &str = "PortWeave";
-const PIPE: &str = r"\\.\pipe\PortWeave.Status.v1";
+const PIPE: &str = r"\\.\pipe\PortWeave.Control.v2";
 const FRAME: usize = 65536;
-const REQUEST: usize = 256;
+const REQUEST: usize = 4096;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 define_windows_service!(dispatch, service_main);
 
@@ -79,12 +79,18 @@ fn service_main(_: Vec<OsString>) {
             .map(str::to_owned)
             .unwrap_or_else(|e| format!("error-{e:?}"));
         let mut manager = crate::proxy::Manager::start();
+        let mut ssh = crate::tunnels::Manager::restore();
         let line = format!("PortWeave/1 service=running forwarding={state}");
         handle.set_service_status(report(ServiceState::Running, 0))?;
         let mut session = Session::default();
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
             tick(&mut pipe, &mut session, |req| {
+                if let Some(command) = req.strip_prefix("ssh ") {
+                    return ssh
+                        .command(command)
+                        .unwrap_or_else(|e| format!("error {e}"));
+                }
                 if let Some(id) = req.strip_prefix("key-info ") {
                     return crate::credential::info(id)
                         .unwrap_or_else(|_| "error credential unavailable".into());

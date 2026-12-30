@@ -1,0 +1,474 @@
+//! SSH profiles, durable rules and independent reconnect supervisors.
+use crate::{
+    client::{self, Client},
+    credential, proxy,
+};
+use portweave::{process::ManagedChild, signing::PrivatePipe, vault::HostDirectory};
+use portweave_core::{
+    agent::Agent,
+    ssh::{Direction, Tunnel},
+};
+use ssh_key::{HashAlg, PublicKey};
+use std::{
+    collections::BTreeMap,
+    io,
+    net::SocketAddr,
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+
+type Result<T> = std::result::Result<T, &'static str>;
+fn root(group: &str) -> Result<RegKey> {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .create_subkey(format!(r"SOFTWARE\PortWeave\SshV1\{group}"))
+        .map(|p| p.0)
+        .map_err(|_| "configuration unavailable")
+}
+fn id(s: &str) -> Result<&str> {
+    if s.is_empty()
+        || s.len() > 48
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
+    {
+        return Err("invalid identifier");
+    }
+    Ok(s)
+}
+fn entries(group: &str) -> Result<BTreeMap<String, String>> {
+    root(group)?
+        .enum_values()
+        .map(|pair| {
+            let (name, data) = pair.map_err(|_| "configuration read failed")?;
+            let text = <String as winreg::types::FromRegValue>::from_reg_value(&data)
+                .map_err(|_| "invalid record")?;
+            Ok((id(&name)?.to_string(), text))
+        })
+        .collect()
+}
+fn insert(group: &str, name: &str, text: &str) -> Result<()> {
+    let key = root(group)?;
+    match key.get_raw_value(id(name)?) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            key.set_value(name, &text).map_err(|_| "save failed")
+        }
+        _ => Err("record exists or cannot be read"),
+    }
+}
+#[derive(Clone)]
+struct Profile {
+    server: String,
+    port: u16,
+    user: String,
+    credential: String,
+    host: PublicKey,
+}
+impl Profile {
+    fn parse(text: &str) -> Result<Self> {
+        let args = text.split_ascii_whitespace().collect::<Vec<_>>();
+        let [host, port, user, key, algorithm, blob] = args.as_slice() else {
+            return Err("expected HOST PORT USER CREDENTIAL KEYTYPE HOSTKEY");
+        };
+        let pin = PublicKey::from_openssh(&format!("{algorithm} {blob}"))
+            .map_err(|_| "invalid host key")?;
+        let profile = Self {
+            server: host.to_ascii_lowercase(),
+            port: port.parse().map_err(|_| "invalid server port")?,
+            user: user.to_string(),
+            credential: key.to_string(),
+            host: pin,
+        };
+        let sample = Tunnel {
+            server: &profile.server,
+            port: profile.port,
+            user: &profile.user,
+            direction: Direction::Local,
+            listener: ([127, 0, 0, 1], 1).into(),
+            target: ([127, 0, 0, 1], 2).into(),
+        };
+        sample.arguments().map_err(|_| "invalid host or user")?;
+        Ok(profile)
+    }
+    fn identity(&self) -> String {
+        if self.port == 22 {
+            self.server.clone()
+        } else {
+            format!("[{}]:{}", self.server, self.port)
+        }
+    }
+    fn fingerprint(&self) -> String {
+        self.host.fingerprint(HashAlg::Sha256).to_string()
+    }
+}
+#[derive(Clone)]
+struct Rule {
+    profile: String,
+    direction: Direction,
+    listen: SocketAddr,
+    target: SocketAddr,
+}
+impl Rule {
+    fn parse(text: &str) -> Result<Self> {
+        let parts = text.split_ascii_whitespace().collect::<Vec<_>>();
+        let [profile, direction, listen, target] = parts.as_slice() else {
+            return Err("expected PROFILE L|R LISTEN TARGET");
+        };
+        let direction = match *direction {
+            "L" => Direction::Local,
+            "R" => Direction::Remote,
+            _ => return Err("invalid direction"),
+        };
+        let rule = Self {
+            profile: id(profile)?.into(),
+            direction,
+            listen: listen.parse().map_err(|_| "invalid listener")?,
+            target: target.parse().map_err(|_| "invalid target")?,
+        };
+        if !rule.listen.is_ipv4() {
+            return Err("IPv4 listener required");
+        }
+        Ok(rule)
+    }
+    fn tunnel<'a>(&self, p: &'a Profile) -> Tunnel<'a> {
+        Tunnel {
+            server: &p.server,
+            port: p.port,
+            user: &p.user,
+            direction: self.direction,
+            listener: self.listen,
+            target: self.target,
+        }
+    }
+}
+fn profile(name: &str) -> Result<Profile> {
+    let text: String = root("Profiles")?
+        .get_value(id(name)?)
+        .map_err(|_| "profile unavailable")?;
+    Profile::parse(&text)
+}
+
+struct Control {
+    cancel: AtomicBool,
+    state: Mutex<String>,
+}
+impl Control {
+    fn update(&self, text: String) {
+        *self.state.lock().unwrap() = text
+    }
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+}
+struct Worker {
+    control: Arc<Control>,
+    handle: Option<JoinHandle<()>>,
+}
+impl Worker {
+    fn stop(&self) {
+        self.control.cancel.store(true, Ordering::Release);
+        if let Some(h) = &self.handle {
+            h.thread().unpark()
+        }
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
+    let src = client::source().map_err(|_| "client-selection")?;
+    let exe = Client::resolve(&src).map_err(|_| "client-unavailable-or-untrusted")?;
+    let (_, key) = credential::load(&p.credential).map_err(|_| "credential-decryption")?;
+    let agent = Agent::new(key, p.host.clone(), p.user.clone()).map_err(|_| "invalid-identity")?;
+    let pin = format!(
+        "{} {}",
+        p.identity(),
+        p.host.to_openssh().map_err(|_| "host-key")?
+    );
+    let directory = HostDirectory::create(&pin).map_err(|_| "protected-directory")?;
+    let pipe = PrivatePipe::new().map_err(|_| "private-agent")?;
+    let mut cmd = exe.command().map_err(|_| "client-path")?;
+    cmd.args(rule.tunnel(p).arguments().map_err(|_| "arguments")?)
+        .current_dir(directory.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    pipe.configure(&mut cmd);
+    if control.stopped() {
+        return Ok(());
+    }
+    let mut ssh = ManagedChild::spawn(&mut cmd).map_err(|_| "spawn")?;
+    let mut stderr = ssh.child().stderr.take().ok_or("diagnostic-pipe")?;
+    let reason = Arc::new(Mutex::new("disconnected"));
+    let classify = reason.clone();
+    thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        for line in BufReader::new(&mut stderr)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let why = if line.contains("Host key verification failed")
+                || line.contains("HOST IDENTIFICATION HAS CHANGED")
+            {
+                "host-key-rejected"
+            } else if line.contains("Permission denied") {
+                "authentication-rejected"
+            } else if line.contains("forwarding failed")
+                || line.contains("cannot listen")
+                || line.contains("Could not request")
+            {
+                "forwarding-rejected"
+            } else if line.contains("Connection refused")
+                || line.contains("timed out")
+                || line.contains("Could not resolve")
+            {
+                "server-unreachable"
+            } else {
+                continue;
+            };
+            *classify.lock().unwrap() = why;
+        }
+    });
+    let result = pipe.serve_until(ssh.child(), agent, Duration::from_secs(15), || {
+        control.stopped()
+    });
+    if control.stopped() {
+        return Ok(());
+    }
+    if result.is_err() {
+        let why = *reason.lock().unwrap();
+        return Err(if why == "disconnected" {
+            "agent-or-handshake"
+        } else {
+            why
+        });
+    }
+    while !control.stopped() {
+        if ssh
+            .child()
+            .try_wait()
+            .map_err(|_| "process-query")?
+            .is_some()
+        {
+            return Err(*reason.lock().unwrap());
+        }
+        let pid = ssh.child().id();
+        let ready = match rule.direction {
+            Direction::Remote => "unknown",
+            Direction::Local => match proxy::listeners() {
+                Ok(rows) if rows.contains(&(rule.listen, pid)) => "true",
+                Ok(_) => "false",
+                Err(_) => "unknown",
+            },
+        };
+        control.update(format!(
+            "client={src} pid={pid} signed=true listener_ready={ready} target_reachability=unknown"
+        ));
+        thread::park_timeout(Duration::from_secs(1));
+    }
+    Ok(())
+}
+fn spawn(rule: Rule, p: Profile) -> Result<Worker> {
+    let control = Arc::new(Control {
+        cancel: AtomicBool::new(false),
+        state: Mutex::new("starting".into()),
+    });
+    let shared = control.clone();
+    let handle = thread::Builder::new()
+        .spawn(move || {
+            let mut delay = 1;
+            while !shared.stopped() {
+                let since = Instant::now();
+                shared.update("connecting listener_ready=unknown".into());
+                match attempt(&rule, &p, &shared) {
+                    Ok(()) => break,
+                    Err(reason) => {
+                        if shared.stopped() {
+                            break;
+                        }
+                        if since.elapsed() >= Duration::from_secs(30) {
+                            delay = 1;
+                        }
+                        shared.update(format!(
+                            "error={reason} listener_ready=unknown retry_seconds={delay}"
+                        ));
+                        thread::park_timeout(Duration::from_secs(delay));
+                        delay = (delay * 2).min(60)
+                    }
+                }
+            }
+        })
+        .map_err(|_| "worker-start")?;
+    Ok(Worker {
+        control,
+        handle: Some(handle),
+    })
+}
+#[derive(Default)]
+pub struct Manager {
+    workers: BTreeMap<String, Worker>,
+    failures: BTreeMap<String, &'static str>,
+    load_error: bool,
+}
+impl Drop for Manager {
+    fn drop(&mut self) {
+        for w in self.workers.values() {
+            w.stop()
+        }
+    }
+}
+impl Manager {
+    pub fn restore() -> Self {
+        let mut m = Self::default();
+        match entries("Rules") {
+            Ok(rows) => {
+                for (name, text) in rows {
+                    if let Some(spec) = text.strip_prefix("on ") {
+                        if let Err(e) = m.launch(&name, spec) {
+                            m.failures.insert(name, e);
+                        }
+                    }
+                }
+            }
+            Err(_) => m.load_error = true,
+        }
+        m
+    }
+    fn launch(&mut self, name: &str, text: &str) -> Result<()> {
+        let rule = Rule::parse(text)?;
+        let p = profile(&rule.profile)?;
+        rule.tunnel(&p)
+            .arguments()
+            .map_err(|_| "invalid arguments")?;
+        self.workers.insert(name.to_string(), spawn(rule, p)?);
+        self.failures.remove(name);
+        Ok(())
+    }
+    fn list(&self) -> Result<String> {
+        if self.load_error {
+            return Err("startup configuration read failed");
+        }
+        let mut out = "ssh".to_string();
+        for (name, spec) in entries("Rules")? {
+            let state = if let Some(w) = self.workers.get(&name) {
+                if w.handle.as_ref().is_some_and(|h| h.is_finished()) {
+                    "worker-exited".into()
+                } else {
+                    w.control.state.lock().map_err(|_| "worker-state")?.clone()
+                }
+            } else {
+                self.failures
+                    .get(&name)
+                    .copied()
+                    .unwrap_or("stopped")
+                    .to_string()
+            };
+            out.push_str(&format!("\n{name} {spec} {state}"));
+        }
+        Ok(out)
+    }
+    pub fn command(&mut self, s: &str) -> Result<String> {
+        let parts = s.split_ascii_whitespace().collect::<Vec<_>>();
+        match parts.as_slice() {
+            ["client"] => {
+                let name = client::source().map_err(|_| "selection unavailable")?;
+                Client::info(&name).map_err(|_| "client unavailable or untrusted")
+            }
+            ["client", name] => {
+                let info = Client::info(name).map_err(|_| "client unavailable or untrusted")?;
+                client::select(name).map_err(|_| "selection failed")?;
+                Ok(info)
+            }
+            ["profile", name, rest @ ..] => {
+                let text = rest.join(" ");
+                let p = Profile::parse(&text)?;
+                credential::info(&p.credential).map_err(|_| "credential unavailable")?;
+                for other in entries("Profiles")?.values() {
+                    let existing = Profile::parse(other)?;
+                    if existing.identity() == p.identity() && existing.host != p.host {
+                        return Err("host key mismatch");
+                    }
+                }
+                insert("Profiles", name, &text)?;
+                Ok(format!("profile {name} {}", p.fingerprint()))
+            }
+            ["profiles"] => {
+                let mut out = "profiles".to_string();
+                for (name, data) in entries("Profiles")? {
+                    let p = Profile::parse(&data)?;
+                    out.push_str(&format!(
+                        "\n{name} {} {} {} {}",
+                        p.server,
+                        p.port,
+                        p.user,
+                        p.fingerprint()
+                    ));
+                }
+                Ok(out)
+            }
+            ["add", name, rest @ ..] => {
+                let text = rest.join(" ");
+                let r = Rule::parse(&text)?;
+                let p = profile(&r.profile)?;
+                r.tunnel(&p).arguments().map_err(|_| "invalid endpoints")?;
+                for existing in entries("Rules")?.values() {
+                    let (_, body) = existing.split_once(' ').ok_or("bad rule")?;
+                    let other = Rule::parse(body)?;
+                    if other.direction == r.direction
+                        && other.listen.port() == r.listen.port()
+                        && (other.listen == r.listen
+                            || other.listen.ip().is_unspecified()
+                            || r.listen.ip().is_unspecified())
+                        && (r.direction == Direction::Local
+                            || profile(&other.profile)?.identity() == p.identity())
+                    {
+                        return Err("listener conflict");
+                    }
+                }
+                insert("Rules", name, &format!("off {text}"))?;
+                Ok("saved disabled".into())
+            }
+            ["start", name] | ["stop", name] => {
+                let on = parts[0] == "start";
+                let key = root("Rules")?;
+                let text: String = key.get_value(id(name)?).map_err(|_| "missing rule")?;
+                let (_, spec) = text.split_once(' ').ok_or("bad record")?;
+                if on && self.workers.contains_key(*name) {
+                    return Ok("already started".into());
+                }
+                key.set_value(name, &format!("{} {spec}", if on { "on" } else { "off" }))
+                    .map_err(|_| "save failed")?;
+                if on {
+                    if let Err(e) = self.launch(name, spec) {
+                        self.failures.insert(name.to_string(), e);
+                        return Err(e);
+                    }
+                } else {
+                    self.workers.remove(*name);
+                    self.failures.remove(*name);
+                }
+                Ok("accepted".into())
+            }
+            ["remove", name] => {
+                let key = root("Rules")?;
+                let text: String = key.get_value(id(name)?).map_err(|_| "missing rule")?;
+                if !text.starts_with("off ") || self.workers.contains_key(*name) {
+                    return Err("stop rule first");
+                }
+                key.delete_value(name).map_err(|_| "remove failed")?;
+                Ok("removed".into())
+            }
+            ["list"] => self.list(),
+            _ => Err("unknown ssh command"),
+        }
+    }
+}

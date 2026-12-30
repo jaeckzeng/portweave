@@ -1,7 +1,11 @@
 #[cfg(windows)]
+mod client;
+#[cfg(windows)]
 mod credential;
 #[cfg(windows)]
 mod proxy;
+#[cfg(windows)]
+mod tunnels;
 #[cfg(windows)]
 mod windows;
 
@@ -16,7 +20,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if matches!(
                 cmd.to_str(),
                 Some(
-                    "key-info"
+                    "ssh"
+                        | "key-info"
                         | "vault-check"
                         | "status"
                         | "list"

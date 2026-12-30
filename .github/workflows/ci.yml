@@ -22,8 +22,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: runner.os == 'Windows' && github.event_name == 'push'
-        timeout-minutes: 2
-        run: ./scripts/test-service.ps1
-      - if: runner.os == 'Windows' && github.event_name == 'push'
         timeout-minutes: 4
         run: ./scripts/test-ssh-client.ps1
+      - if: runner.os == 'Windows' && github.event_name == 'push'
+        timeout-minutes: 4
+        run: ./scripts/test-service.ps1

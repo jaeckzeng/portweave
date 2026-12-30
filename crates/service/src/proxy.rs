@@ -130,7 +130,7 @@ fn deploy(key: RegKey, desired: Option<Rule>) -> R<&'static str> {
     })
 }
 
-fn listeners() -> R<Vec<(SocketAddr, u32)>> {
+pub(crate) fn listeners() -> R<Vec<(SocketAddr, u32)>> {
     // IPv4 OWNER_PID rows contain six DWORDs following a count DWORD.
     let mut buf = vec![0u32; 16384];
     for _ in 0..3 {
