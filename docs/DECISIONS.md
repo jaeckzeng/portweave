@@ -9,3 +9,7 @@
 使用独立进程 SCM 服务。首版状态管道单向、仅本机、受保护 DACL 限制 SYSTEM 和管理员，拒绝远程客户端。CLI 使用 identification 并核验 SCM PID。只提供固定状态帧。管理命令与密钥导入后续独立鉴权，禁止扩展为任意命令执行。CI 临时 SYSTEM 身份仅测试生命周期，正式密钥托管仍要求稳定专用身份。
 
 启动重建按入口串行，后端必须在写前再次验证前置条件并持久化意图。读失败、未决事务、外部映射和未证实监听一律不确认部署。跨协议栈通配重叠当前保守处理。
+
+## 单规则验证适配器
+
+试验配置保存在 HKLM 下 SYSTEM\CurrentControlSet\Services\PortWeave，沿用 SCM 服务键权限。Desired 为两个十进制端口或 off。Deployment 单值含递增序号、pending 操作或确认的 owned/empty 状态。写前冲刷并再次检查占用，使用系统目录 netsh 固定参数，读取 PortProxy 注册表、IP Helper TCP 表和服务 PID 交叉验证。进程共享及外部并发修改仍有竞态。pending 不自动认领。更换入口须先 off 并确认撤销。正式部署前需独立持久化、权限校验和人工恢复流程。

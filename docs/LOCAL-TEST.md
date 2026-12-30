@@ -12,3 +12,7 @@
 ## 已可复现的 CI 子集
 
 scripts/test-service.ps1 限一次性 GitHub Windows Runner。临时创建手动启动的 PortWeave，连续两次启动，每轮管理员请求两次状态，期望 service=running 和 forwarding=unavailable。每轮停止，最终移除。检查 Actions 中该步骤和系统版本。尚未覆盖普通用户拒绝、机器重启和转发，勿在日常电脑上注册开发构建。
+
+## P1 回环集成测试
+
+在 Actions 的 Windows push 任务检查 scripts/test-service.ps1。测试启动 IP Helper，创建两个临时回环端口，在临时 SCM 服务键中写入 Desired。第一次启动部署，重启后核对部署序号由 2 变为 6，两轮均通过 TCP 接收值 42。显式 off 后应为 8 empty。模拟 pending 应拒绝变更。最后独立创建同目标外部映射，预期 error-Conflict，映射与记录不变，清理由测试夹具负责。失败时销毁一次性 Runner，不使用全局 reset。上述结果只覆盖 A01/A02 子场景，不含机器重启、非回环转发或实机验收。

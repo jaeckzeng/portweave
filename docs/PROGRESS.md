@@ -2,3 +2,4 @@ P0 静态审查及上游测试完成。PortWeave A01–A32 均未执行。下一
 P0.1 核心已编码、Linux 编译通过，3 项单测通过。Windows CI 结果查 Actions，实机未验收。下一步验证 P1 服务身份、IPC 和私有 Agent。
 
 P0.1 经 PR #1 合并。P1 第一批已编码。Windows 托管 Runner 已通过服务启停、重启和状态查询，Linux 通过 10 项核心测试。Portproxy 只实现重建算法与模拟后端，尚无系统写入。A01–A32 仍待实机验证。
+P1 回环原型已接入 Windows Portproxy。7d71d97 在托管 Windows 通过实际字节传输、服务重建、停用和未决保护。未完成完整 A01/A02。

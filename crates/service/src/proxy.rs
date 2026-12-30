@@ -287,3 +287,33 @@ impl Backend for System {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn loopback_only_distinct_numeric_ports() {
+        for input in [
+            "0 80",
+            "80 80",
+            "80 65536",
+            "80 -1",
+            "127.0.0.1:80 21",
+            "80 81 extra",
+            "80 81&whoami",
+            "80 82\n",
+        ] {
+            assert_eq!(mapping(input), Err(Failure::Invalid));
+        }
+        let r = mapping("8080 80").unwrap();
+        assert_eq!(r.listen, endpoint(8080));
+        assert_eq!(r.target, endpoint(80));
+    }
+    #[test]
+    fn tcp_table_observes_current_process() {
+        let listener = std::net::TcpListener::bind(endpoint(0)).unwrap();
+        assert!(listeners()
+            .unwrap()
+            .contains(&(listener.local_addr().unwrap(), std::process::id())));
+    }
+}

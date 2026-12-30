@@ -14,4 +14,8 @@
 
 ## P1 服务原型
 
-Windows 下 `cargo build --locked` 生成 target/debug/portweave.exe。SCM 入口为 `portweave.exe service`，注册后的管理员终端可运行 `portweave.exe status` 查询。状态帧中的 forwarding=unavailable 表示尚未接入转发。仅 CI 使用临时服务注册，切勿将开发目录的程序注册为生产服务。
+Windows 下 `cargo build --locked` 生成 target/debug/portweave.exe。SCM 入口为 `portweave.exe service`，注册后的管理员终端可运行 `portweave.exe status` 查询。状态帧中的 forwarding=unavailable 表示未配置启动映射。仅 CI 使用临时服务注册，切勿将开发目录的程序注册为生产服务。
+
+## Portproxy 验证范围
+
+服务启动时支持一条显式启用的 127.0.0.1 到 127.0.0.1 的 TCP 映射。默认无配置，不变更系统。状态命令返回启动结果，尚未实现持续监控。服务停止会保留映射，必须在卸载前显式停用并验证撤销。当前仅在一次性 Windows CI 中启用，详见 [验证记录](docs/LOCAL-TEST.md)。

@@ -5,3 +5,4 @@ P0.1 分支 chore/p0-1-bootstrap，基线 c331bd7。受测核心 SHA 用 git log
 ## feat/p1-service
 
 基线 54733ab，服务 2b3c7b9 的 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52745025142) 已通过。最新核心提交用 git log -1 --format=%H -- crates/core/src/portproxy.rs 定位。cargo test --workspace --locked 通过 10 项，Windows MSVC 目标 Clippy 通过。已实现 SCM 和管理员只读状态管道。下一步接入受保护的部署日志和 Windows 映射、监听归属回读，完成写前复核和小范围 A01/A02，再开发管理命令、SSH 私有 Agent 与 UI。禁止将模拟测试标为产品验收。
+feat/p1-service 延续 PR #2。7d71d97 的 [Windows CI](https://github.com/jaeckzeng/portweave/actions/runs/52748318264) 已通过。新增外部同目标冲突与 PID 测试随分支 CI 复核。下一步为独立多规则存储、状态实时回读、可恢复错误的有界退避以及管理接口。

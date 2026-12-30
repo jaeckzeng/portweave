@@ -62,6 +62,20 @@ try {
     Test-Startup error-Uncertain
     Stop-Service PortWeave
     if ((Get-ItemPropertyValue $key Deployment) -ne "9 pending add $entry $port") { throw 'Uncertain journal changed' }
+    # A same-target mapping without an ownership record must remain external.
+    Set-ItemProperty $key Deployment '10 empty'
+    netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=$entry connectaddress=127.0.0.1 connectport=$port
+    if ($LASTEXITCODE) { throw 'Cannot create external fixture' }
+    try {
+        Test-Startup error-Conflict
+        Stop-Service PortWeave
+        $table = 'HKLM:\SYSTEM\CurrentControlSet\Services\PortProxy\v4tov4\tcp'
+        if ((Get-ItemPropertyValue $table "127.0.0.1/$entry") -ne "127.0.0.1/$port") { throw 'External rule changed' }
+        if ((Get-ItemPropertyValue $key Deployment) -ne '10 empty') { throw 'External rule adopted' }
+    } finally {
+        netsh interface portproxy delete v4tov4 listenaddress=127.0.0.1 listenport=$entry
+        if ($LASTEXITCODE) { throw 'Cannot remove fixture' }
+    }
 } finally {
     $svc.Refresh()
     if ($svc.Status -ne 'Stopped') { Stop-Service -InputObject $svc }
