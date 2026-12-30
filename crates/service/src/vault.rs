@@ -259,6 +259,41 @@ impl Vault {
         file.sync_all()?;
         Ok(id)
     }
+    pub fn ids(&self) -> Result<Vec<[u8; 16]>> {
+        let mut ids = Vec::new();
+        for entry in std::fs::read_dir(&self.path)? {
+            let name = entry?.file_name();
+            if let Some(hex) = name.to_str().and_then(|s| s.strip_suffix(".dpapi")) {
+                if hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    ids.push(
+                        u128::from_str_radix(hex, 16)
+                            .map_err(|_| io::ErrorKind::InvalidData)?
+                            .to_be_bytes(),
+                    );
+                }
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+    pub fn remove(&self, id: &[u8; 16]) -> Result<()> {
+        let file = OpenOptions::new()
+            .access_mode(0x80010000)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path(id))?;
+        self.policy.verify(&file, false)?;
+        let dispose = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: delete the verified handle without resolving the path a second time.
+        unsafe {
+            check(SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&dispose).cast(),
+                std::mem::size_of_val(&dispose) as u32,
+            ))
+        }
+    }
     pub fn load(&self, id: &[u8; 16]) -> Result<Zeroizing<Vec<u8>>> {
         let file = OpenOptions::new()
             .read(true)

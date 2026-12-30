@@ -26,6 +26,13 @@ try {
     Invoke-SSHControl @('client','system')
     Invoke-SSHControl @('profile','demo','127.0.0.1',"$serverPort",'fixture',$Reference,$fields[1],$fields[2])
     Invoke-SSHControl @('add','probe','demo','L',"127.0.0.1:$entry",'127.0.0.1:19876')
+    Invoke-SSHControl @('alias',$Reference,'fixture-key')
+    if (!((Invoke-SSHControl @('keys')) -match 'alias=fixture-key profiles=demo')) { throw 'Missing credential metadata' }
+    if ((Invoke-SSHControl @('profile-impact','demo')) -notmatch 'rules=probe') { throw 'Missing dependency' }
+    & $Exe ssh key-remove $Reference 2>$null
+    if (!$LASTEXITCODE) { throw 'Referenced credential removed' }
+    & $Exe ssh profile-remove demo 2>$null
+    if (!$LASTEXITCODE) { throw 'Referenced profile removed' }
     Invoke-SSHControl @('start','probe')
     $lastPid = 0
     foreach ($pass in 1..3) {
@@ -57,6 +64,9 @@ try {
     Invoke-SSHControl @('stop','probe')
     if (Get-Process -Id $lastPid -ErrorAction SilentlyContinue) { throw 'SSH process still running' }
     Invoke-SSHControl @('remove','probe')
+    Invoke-SSHControl @('profile-remove','demo')
+    Invoke-SSHControl @('key-remove',$Reference)
+    if ((Invoke-SSHControl @('keys')) -ne 'keys') { throw 'Deleted credential retained' }
 } finally {
     if (!$peer.HasExited) { $peer.Kill() }
 }

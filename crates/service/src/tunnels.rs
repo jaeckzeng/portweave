@@ -153,6 +153,26 @@ fn profile(name: &str) -> Result<Profile> {
     Profile::parse(&text)
 }
 
+fn references(key: &str) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for (name, data) in entries("Profiles")? {
+        if Profile::parse(&data)?.credential.eq_ignore_ascii_case(key) {
+            names.push(name)
+        }
+    }
+    Ok(names)
+}
+fn dependents(name: &str) -> Result<Vec<String>> {
+    let mut rules = Vec::new();
+    for (rule, data) in entries("Rules")? {
+        let (_, spec) = data.split_once(' ').ok_or("invalid rule")?;
+        if Rule::parse(spec)?.profile == id(name)? {
+            rules.push(rule)
+        }
+    }
+    Ok(rules)
+}
+
 struct Control {
     cancel: AtomicBool,
     state: Mutex<String>,
@@ -387,6 +407,83 @@ impl Manager {
                 let info = Client::info(name).map_err(|_| "client unavailable or untrusted")?;
                 client::select(name).map_err(|_| "selection failed")?;
                 Ok(info)
+            }
+            ["keys"] => {
+                let vault = portweave::vault::Vault::service().map_err(|_| "vault unavailable")?;
+                let aliases = entries("Aliases")?;
+                let mut result = "keys".to_string();
+                for bytes in vault.ids().map_err(|_| "vault enumeration failed")? {
+                    let key = format!("{:032x}", u128::from_be_bytes(bytes));
+                    if let Ok(info) = credential::info(&key) {
+                        let alias = aliases.get(&key).map(String::as_str).unwrap_or("-");
+                        let refs = references(&key)?;
+                        result.push_str(&format!(
+                            "\n{info} alias={alias} profiles={} managed=true",
+                            refs.join(",")
+                        ));
+                    }
+                }
+                Ok(result)
+            }
+            ["alias", key, name] => {
+                credential::info(key).map_err(|_| "credential unavailable")?;
+                root("Aliases")?
+                    .set_value(key.to_ascii_lowercase(), &id(name)?)
+                    .map_err(|_| "save failed")?;
+                Ok("saved".into())
+            }
+            ["key-remove", key] => {
+                let (bytes, _) = credential::load(key).map_err(|_| "credential unavailable")?;
+                if !references(key)?.is_empty() {
+                    return Err("credential in use");
+                }
+                portweave::vault::Vault::service()
+                    .and_then(|vault| vault.remove(&bytes))
+                    .map_err(|_| "delete failed")?;
+                let _ = root("Aliases")?.delete_value(key);
+                Ok("removed".into())
+            }
+            ["profile-remove", name] => {
+                if !dependents(name)?.is_empty() {
+                    return Err("profile in use");
+                }
+                root("Profiles")?
+                    .delete_value(id(name)?)
+                    .map_err(|_| "profile remove failed")?;
+                Ok("removed".into())
+            }
+            ["profile-impact", name] => {
+                let p = profile(name)?;
+                Ok(format!(
+                    "profile={name} credential={} rules={}",
+                    p.credential,
+                    dependents(name)?.join(",")
+                ))
+            }
+            ["profile-rekey", name, previous, new] => {
+                let p = profile(name)?;
+                if !p.credential.eq_ignore_ascii_case(previous) {
+                    return Err("stale credential reference");
+                }
+                if dependents(name)?
+                    .iter()
+                    .any(|rule| self.workers.contains_key(rule))
+                {
+                    return Err("stop dependent rules before replacing credential");
+                }
+                credential::info(new).map_err(|_| "replacement unavailable")?;
+                let text = format!(
+                    "{} {} {} {} {}",
+                    p.server,
+                    p.port,
+                    p.user,
+                    new,
+                    p.host.to_openssh().map_err(|_| "host key")?
+                );
+                root("Profiles")?
+                    .set_value(name, &text)
+                    .map_err(|_| "save failed")?;
+                Ok("saved".into())
             }
             ["profile", name, rest @ ..] => {
                 let text = rest.join(" ");

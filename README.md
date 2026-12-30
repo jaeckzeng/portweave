@@ -35,3 +35,22 @@ portweave remove 8080
 ```
 
 accepted 仅表示受理。list 从后台快照读配置、期望、映射、监听、采集时间和目标可达性。未探测的目标返回 unknown。status 中的 forwarding 字段仅对应旧启动试验键。
+
+## SSH 管理（开发分支）
+
+SSH 配置由 Windows 服务保存。当前支持 OpenSSH 格式的 Ed25519 私钥和 IPv4 监听。运行 `portweave key-import --allow-unattended PATH` 表示授权服务在无人登录时使用该密钥。仅在本地读取文件和询问口令。导入结果包含凭证 ID 与公钥指纹。服务端主机公钥必须从可信渠道单独核实。
+
+以下均以 `portweave ssh` 为前缀，名称使用小写字母、数字、点、短横线或下划线。
+
+| 命令 | 操作 |
+|---|---|
+| `client [system或bundled]` | 查询或显式切换，现有会话保持到下次连接 |
+| `keys`、`alias ID NAME` | 查看凭证指纹和引用，设置别名 |
+| `profile NAME HOST PORT USER ID KEYTYPE BASE64` | 将凭证和 SSH 主机公钥绑定到连接配置，KEYTYPE 和 BASE64 来自服务器公钥 |
+| `profiles`、`profile-impact NAME` | 查看连接和依赖规则 |
+| `add RULE NAME L LISTEN TARGET` | 保存停用的本地转发，LISTEN 和 TARGET 均为 IP:端口，远程转发使用 R |
+| `list`、`start RULE`、`stop RULE` | 查看、启动和停止。非回环监听会向其他设备暴露端口 |
+| `profile-rekey NAME OLD_ID NEW_ID` | 先查看影响范围并停止相关规则，再替换该配置的凭证 |
+| `remove RULE`、`profile-remove NAME`、`key-remove ID` | 依次移除已停规则、无引用连接和无引用凭证 |
+
+SSH 状态中的 signed 仅表示已完成签名。SSH-L 另查进程实际监听。SSH-R 未经远端独立确认时保持 unknown。
