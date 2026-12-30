@@ -1,3 +1,7 @@
 main 首次文档基线。用 git rev-list --max-parents=0 HEAD 定位。下一分支 chore/p0-1-bootstrap，建立独立 Rust 核心与 CI。
 
 P0.1 分支 chore/p0-1-bootstrap，基线 c331bd7。受测核心 SHA 用 git log -1 --format=%H -- crates/core 定位。Linux Rust 1.101.0 下 bash scripts/setup.sh 与 pwsh -File scripts/setup.ps1 均通过，Clippy 和格式检查通过。CI 固定 1.90.0。尚未实现客户端路径验证、Agent、实际转发和安装器。下一步见 LOCAL-TEST.md，先在 P1 功能分支构建可测试服务。
+
+## feat/p1-service
+
+基线 54733ab，服务 2b3c7b9 的 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52745025142) 已通过。最新核心提交用 git log -1 --format=%H -- crates/core/src/portproxy.rs 定位。cargo test --workspace --locked 通过 10 项，Windows MSVC 目标 Clippy 通过。已实现 SCM 和管理员只读状态管道。下一步接入受保护的部署日志和 Windows 映射、监听归属回读，完成写前复核和小范围 A01/A02，再开发管理命令、SSH 私有 Agent 与 UI。禁止将模拟测试标为产品验收。
