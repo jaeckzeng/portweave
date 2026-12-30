@@ -89,3 +89,4 @@ mod tests {
     }
 }
 pub mod portproxy;
+pub mod ssh;

@@ -42,7 +42,20 @@ foreach ($client in "$env:SystemRoot\System32\OpenSSH\ssh.exe","$dir\OpenSSH-Win
         if (!$waiting.Wait(8000)) {throw 'No private agent connection'}
         $buf = [byte[]]::new(5)
         $cts = [Threading.CancellationTokenSource]::new(3000)
-        $pipe.ReadExactlyAsync($buf,0,5,$cts.Token).AsTask().GetAwaiter().GetResult()
+        foreach ($frame in 1..2) {
+            [void]$pipe.ReadExactlyAsync($buf,0,5,$cts.Token).AsTask().GetAwaiter().GetResult()
+            if ($buf[4] -ne 27) { break }
+            # OpenSSH may send session-bind before asking for identities.
+            $size = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($buf,0))
+            if ($size -le 5 -or $size -gt 65536) { throw 'Invalid extension size' }
+            $body = [byte[]]::new($size-1)
+            [void]$pipe.ReadExactlyAsync($body,0,$body.Length,$cts.Token).AsTask().GetAwaiter().GetResult()
+            $len = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($body,0))
+            if ($len -ne 24 -or [Text.Encoding]::ASCII.GetString($body,4,$len) -ne 'session-bind@openssh.com') { throw 'Unknown extension' }
+            Write-Output 'Received session-bind request'
+            # Empty test agent has no signing capability or extension support.
+            $pipe.Write([byte[]](0,0,0,1,5))
+        }
         if ([Convert]::ToHexString($buf) -ne '000000010B') {throw 'Expected SSH_AGENTC_REQUEST_IDENTITIES'}
         $pipe.Write([byte[]](0,0,0,5,12,0,0,0,0))
         Write-Output 'Private agent identities request confirmed'
