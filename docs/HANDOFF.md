@@ -8,3 +8,4 @@ P0.1 分支 chore/p0-1-bootstrap，基线 c331bd7。受测核心 SHA 用 git log
 feat/p1-service 延续 PR #2。7d71d97 的 [Windows CI](https://github.com/jaeckzeng/portweave/actions/runs/52748318264) 已通过。新增外部同目标冲突与 PID 测试随分支 CI 复核。下一步为独立多规则存储、状态实时回读、可恢复错误的有界退避以及管理接口。
 feat/p1-service 的 fc167d0 已通过 [双平台 CI](https://github.com/jaeckzeng/portweave/actions/runs/52749333094)。本地 cargo test --workspace --locked 10 项通过，Windows MSVC Clippy 通过。单条规则监控已减少空闲重复回读。按 V1.0.4 和决策继续 P1 SSH、管理 UI、运行状态，后续 P2–P5。用户要求全部云端开发完成后才通知测试。
 e6866c3 在 Windows 实测 9.5p2 和 10.4p1 均连接私有管道，首帧不为身份查询。跟进探针解析 session-bind。尚未实现签名，不能标记 A30 通过。
+22c29c3 的 [Windows SSH 实测](https://github.com/jaeckzeng/portweave/actions/runs/52749932059) 确认系统 9.5p2 和候选 10.4p1 均使用 SSH_AUTH_SOCK 私有管道。空探针拒绝扩展后收到身份请求。后续实现真实 Agent 必须鉴权并校验连接及服务器身份，不能以探针代替安全实现。crates/service/src/dpapi.rs 是账户范围适配层，未集成受限 ACL、原生文件导入或服务重启。下一步继续 P1。

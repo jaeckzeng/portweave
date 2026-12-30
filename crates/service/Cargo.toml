@@ -7,5 +7,6 @@ publish = false
 [target.'cfg(windows)'.dependencies]
 portweave-core = {path="../core"}
 winreg = "0.55"
+zeroize = "1.8"
 windows-service = "0.8"
-windows-sys = {version="0.61", features=["Win32_Security_Authorization","Win32_Storage_FileSystem","Win32_System_Pipes","Win32_System_IO","Win32_System_Registry","Win32_NetworkManagement_IpHelper","Win32_Networking_WinSock","Win32_System_SystemInformation"]}
+windows-sys = {version="0.61", features=["Win32_Security_Cryptography","Win32_Security_Authorization","Win32_Storage_FileSystem","Win32_System_Pipes","Win32_System_IO","Win32_System_Registry","Win32_NetworkManagement_IpHelper","Win32_Networking_WinSock","Win32_System_SystemInformation"]}
