@@ -149,6 +149,9 @@ fn service_main(_: Vec<OsString>) {
                 .unwrap_or_else(|e| format!("error-{e:?}"));
             (state, crate::proxy::Manager::start().map(Proxy::Local))
         };
+        let mut history = crate::history::History::restore();
+        let mut sample_time = None;
+        let mut cached = None;
         let mut mcp = crate::mcp::Manager::restore();
         let mut ssh = crate::tunnels::Manager::restore();
         let line = format!("PortWeave/1 service=running forwarding={state}");
@@ -156,15 +159,33 @@ fn service_main(_: Vec<OsString>) {
         let mut session = Session::default();
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
-            mcp.poll(|| {
-                let proxy = manager.as_mut().ok()?;
-                Some((
-                    proxy.command("list").ok()?,
-                    ssh.command("list").ok()?,
-                    proxy.command("interfaces").ok()?,
-                ))
-            });
+            if sample_time.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(1)) {
+                cached = (|| {
+                    let proxy = manager.as_mut().ok()?;
+                    let rules = proxy.command("list").ok()?;
+                    let tunnels = ssh.command("list").ok()?;
+                    history.sample(&rules, &tunnels);
+                    Some((rules, tunnels, proxy.command("interfaces").ok()?))
+                })();
+                sample_time = Some(Instant::now());
+            }
+            mcp.poll(|| cached.clone());
             tick(&mut pipe, &mut session, false, |req| {
+                if req == "events" {
+                    return history.list();
+                }
+                if !matches!(
+                    req,
+                    "snapshot"
+                        | "list"
+                        | "interfaces"
+                        | "status"
+                        | "ssh list"
+                        | "ssh profiles"
+                        | "mcp status"
+                ) {
+                    sample_time = None
+                }
                 if let Some(command) = req.strip_prefix("mcp ") {
                     return mcp
                         .command(command)
@@ -174,17 +195,18 @@ fn service_main(_: Vec<OsString>) {
                     return format!("error {e}");
                 }
                 if req == "snapshot" {
-                    let Ok(proxy) = manager.as_mut() else {
-                        return "error proxy unavailable".into();
-                    };
-                    return match (
-                        proxy.command("list"),
-                        ssh.command("list"),
-                        ssh.command("profiles"),
-                    ) {
-                        (Ok(a), Ok(b), Ok(c)) => format!("{a}\n{b}\n{c}"),
+                    return match (&cached, ssh.command("profiles")) {
+                        (Some((rules, tunnels, _)), Ok(profiles)) => {
+                            format!("{rules}\n{tunnels}\n{profiles}")
+                        }
                         _ => "error snapshot unavailable".into(),
                     };
+                }
+                if req == "interfaces" {
+                    return cached
+                        .as_ref()
+                        .map(|(_, _, nic)| nic.clone())
+                        .unwrap_or_else(|| "error inventory unavailable".into());
                 }
                 if let Some(command) = req.strip_prefix("ssh ") {
                     return ssh

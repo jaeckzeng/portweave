@@ -10,8 +10,8 @@ async fn manage(words: Vec<String>) -> Result<String, String> {
         return Err("参数无效".into());
     }
     match words[0].as_str() {
-        "service" | "snapshot" | "mcp" | "group" | "mode" | "priority" | "associate" | "unbind"
-        | "wifi" | "interfaces" | "set" | "disable" | "enable" | "remove" | "ssh" => (),
+        "service" | "events" | "snapshot" | "mcp" | "group" | "mode" | "priority" | "associate"
+        | "unbind" | "wifi" | "interfaces" | "set" | "disable" | "enable" | "remove" | "ssh" => (),
         _ => return Err("操作不受支持".into()),
     }
     tauri::async_runtime::spawn_blocking(move || {

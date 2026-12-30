@@ -3,6 +3,8 @@ mod client;
 #[cfg(windows)]
 mod credential;
 #[cfg(windows)]
+mod history;
+#[cfg(windows)]
 mod inventory;
 #[cfg(windows)]
 mod mcp;
@@ -75,6 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         | "status"
                         | "retire"
                         | "list"
+                        | "events"
                         | "set"
                         | "enable"
                         | "disable"

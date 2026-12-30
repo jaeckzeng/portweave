@@ -1,10 +1,18 @@
 <script>
   let { send, refresh } = $props();
+  let history = $state("");
   let dialog = $state(),
     state = $state(""),
     failure = $state(""),
     busy = $state(false),
     confirm = $state("");
+  async function readEvents() {
+    try {
+      history = await send("events");
+    } catch (e) {
+      failure = String(e);
+    }
+  }
   async function control(op) {
     busy = true;
     failure = "";
@@ -68,6 +76,16 @@
       </button>
     </div>
   {/if}
+  <details
+    ontoggle={(e) => {
+      if (e.currentTarget.open) readEvents();
+    }}
+  >
+    <summary>本地状态变更记录</summary>
+    <p>仅供本机排查。记录中包含规则标识，反馈前请脱敏。</p>
+    <button onclick={readEvents}>更新记录</button>
+    <pre>{history}</pre>
+  </details>
 </dialog>
 
 <style>
