@@ -7,8 +7,18 @@ mod windows;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [cmd] if cmd == "service" => windows::run(),
-        [cmd] if cmd == "status" => windows::status(),
-        _ => Err("usage: portweave status | service".into()),
+        [cmd, ..]
+            if matches!(
+                cmd.to_str(),
+                Some("status" | "list" | "set" | "enable" | "disable" | "remove")
+            ) =>
+        {
+            windows::request(&std::env::args().skip(1).collect::<Vec<_>>().join(" "))
+        }
+        _ => Err(
+            "usage: portweave status | list | set PORT IPv4:PORT | enable/disable/remove PORT"
+                .into(),
+        ),
     }
 }
 

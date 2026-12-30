@@ -1,4 +1,4 @@
-//! Opt-in single loopback rule. Only the SCM process calls this adapter.
+//! IPv4 rules with loopback listeners. Only the SCM process calls this adapter.
 use portweave_core::portproxy::*;
 use std::{
     io,
@@ -37,7 +37,21 @@ fn mapping(text: &str) -> R<Rule> {
     };
     let r = Rule {
         listen: endpoint(port(l)?),
-        target: endpoint(port(t)?),
+        target: if t.contains(':') {
+            let addr = t
+                .parse::<std::net::SocketAddrV4>()
+                .map_err(|_| Failure::Invalid)?;
+            if addr.port() == 0
+                || addr.ip().is_unspecified()
+                || addr.ip().is_multicast()
+                || addr.ip().is_broadcast()
+            {
+                return Err(Failure::Invalid);
+            }
+            addr.into()
+        } else {
+            endpoint(port(t)?)
+        },
     };
     if r.listen == r.target {
         return Err(Failure::Invalid);
@@ -52,6 +66,13 @@ fn value(key: &RegKey, name: &str) -> R<Option<String>> {
     }
 }
 
+fn target_text(r: Rule) -> String {
+    if r.target.ip() == Ipv4Addr::LOCALHOST {
+        r.target.port().to_string()
+    } else {
+        r.target.to_string()
+    }
+}
 pub fn startup() -> R<&'static str> {
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(
@@ -67,8 +88,11 @@ pub fn startup() -> R<&'static str> {
     } else {
         Some(mapping(&config)?)
     };
+    deploy(key, desired)
+}
+fn journal(key: &RegKey) -> R<(u64, Option<Rule>)> {
     let mut revision = 0;
-    let old = match value(&key, "Deployment")? {
+    let old = match value(key, "Deployment")? {
         None => None,
         Some(record) => {
             let (seq, state) = record.split_once(' ').ok_or(Failure::Uncertain)?;
@@ -81,6 +105,10 @@ pub fn startup() -> R<&'static str> {
             }
         }
     };
+    Ok((revision, old))
+}
+fn deploy(key: RegKey, desired: Option<Rule>) -> R<&'static str> {
+    let (revision, old) = journal(&key)?;
     let Some(rule) = old.or(desired) else {
         return Ok("disabled");
     };
@@ -181,7 +209,7 @@ impl System {
                     return Err(Failure::Conflict);
                 }
                 let target = String::from_reg_value(&data).map_err(|_| Failure::Read)?;
-                let port = target.strip_prefix("127.0.0.1/").ok_or(Failure::Conflict)?;
+                let port = target.replace('/', ":");
                 result.push(mapping(&format!("{p} {port}")).map_err(|_| Failure::Conflict)?);
             }
         }
@@ -212,7 +240,7 @@ fn netsh(change: Change) -> R<()> {
         ])
         .arg(format!("listenport={}", r.listen.port()));
     if action == "add" {
-        cmd.arg("connectaddress=127.0.0.1")
+        cmd.arg(format!("connectaddress={}", r.target.ip()))
             .arg(format!("connectport={}", r.target.port()));
     }
     let mut child = cmd
@@ -262,7 +290,7 @@ impl Backend for System {
             Change::Remove(r) => ("remove", r),
             Change::Install(r) => ("add", r),
         };
-        self.save(&format!("pending {verb} {} {}", self.port, r.target.port()))?;
+        self.save(&format!("pending {verb} {} {}", self.port, target_text(r)))?;
         let now = self.read()?;
         match c {
             Change::Remove(_) if now.mappings == [r] => (),
@@ -283,8 +311,260 @@ impl Backend for System {
     fn confirm(&mut self, c: Change) -> R<()> {
         match c {
             Change::Remove(_) => self.save("empty"),
-            Change::Install(r) => self.save(&format!("owned {} {}", self.port, r.target.port())),
+            Change::Install(r) => self.save(&format!("owned {} {}", self.port, target_text(r))),
         }
+    }
+}
+
+// One worker per active entry keeps a stalled netsh operation off the IPC loop.
+use std::{
+    collections::BTreeMap,
+    sync::{mpsc, Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+const ROOT: &str = r"SOFTWARE\PortWeave\RulesV1";
+struct Worker {
+    stop: mpsc::Sender<()>,
+    thread: thread::JoinHandle<()>,
+    state: Arc<Mutex<String>>,
+}
+impl Worker {
+    fn shutdown(self) {
+        let _ = self.stop.send(());
+        let _ = self.thread.join();
+    }
+}
+#[derive(Default)]
+pub struct Manager {
+    workers: BTreeMap<u16, Worker>,
+}
+impl Drop for Manager {
+    fn drop(&mut self) {
+        for w in self.workers.values() {
+            let _ = w.stop.send(());
+        }
+        for w in std::mem::take(&mut self.workers).into_values() {
+            w.shutdown()
+        }
+    }
+}
+fn root() -> R<RegKey> {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .create_subkey(ROOT)
+        .map(|x| x.0)
+        .map_err(|_| Failure::Journal)
+}
+fn load(key: &RegKey, port: u16) -> R<(Rule, bool)> {
+    let text = value(key, "Config")?.ok_or(Failure::Invalid)?;
+    let (flag, target) = text.split_once(' ').ok_or(Failure::Invalid)?;
+    let enabled = match flag {
+        "on" => true,
+        "off" => false,
+        _ => return Err(Failure::Invalid),
+    };
+    Ok((mapping(&format!("{port} {target}"))?, enabled))
+}
+fn open(port: u16) -> R<RegKey> {
+    root()?
+        .open_subkey_with_flags(port.to_string(), KEY_READ | KEY_SET_VALUE)
+        .map_err(|_| Failure::Read)
+}
+fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
+    let port = r.listen.port();
+    let key = open(port)?;
+    let (revision, old) = journal(&key)?;
+    if old.is_some_and(|o| o.listen != r.listen) {
+        return Err(Failure::Uncertain);
+    }
+    let mut sys = System {
+        key,
+        port,
+        revision,
+    };
+    let snap = sys.read()?;
+    let observed = snap.mappings.first().copied();
+    if observed.is_some() && observed != old {
+        return Err(Failure::Conflict);
+    }
+    let desired = enabled.then_some(r);
+    let ready = snap.verified.contains(&r);
+    let state = portweave_core::compare(desired, portweave_core::Observation::Read(observed));
+    let target = observed
+        .map(|m| m.target.to_string())
+        .unwrap_or_else(|| "none".into());
+    let needs_repair = desired != observed || (enabled && !ready) || old != desired;
+    Ok((
+        format!(
+            "observed={target} config_state={state:?} listener_ready={ready} revision={revision}"
+        ),
+        needs_repair,
+    ))
+}
+fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<String>>) {
+    let port = r.listen.port();
+    let mut next = Instant::now();
+    let mut delay = 1;
+    let mut startup = true;
+    let mut error = None;
+    loop {
+        let before = observe(r, enabled);
+        if (startup || matches!(before, Ok((_, true)))) && Instant::now() >= next {
+            let result = open(port).and_then(|key| {
+                if load(&key, port)? != (r, enabled) {
+                    return Err(Failure::Conflict);
+                }
+                if journal(&key)?.1.is_some_and(|o| o.listen != r.listen) {
+                    return Err(Failure::Uncertain);
+                }
+                deploy(key, enabled.then_some(r))
+            });
+            error = result.err();
+            if error.is_none() {
+                startup = false;
+                delay = 1;
+            } else {
+                next = Instant::now() + Duration::from_secs(delay);
+                delay = (delay * 2).min(60);
+            }
+        }
+        let text = match observe(r, enabled) {
+            Ok((line, needs)) => {
+                if !needs && !startup {
+                    error = None;
+                }
+                format!("{line} error={error:?}")
+            }
+            Err(e) => {
+                format!("observed=unknown config_state=Unknown listener_ready=unknown error={e:?}")
+            }
+        };
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        *state.lock().unwrap()=format!("configured={} enabled={enabled} desired={} {text} target_reachability=unknown sampled={time}",r.target,if enabled{r.target.to_string()}else{"none".into()});
+        if !matches!(
+            rx.recv_timeout(Duration::from_secs(1)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            break;
+        }
+    }
+}
+impl Manager {
+    pub fn start() -> R<Self> {
+        let mut manager = Self::default();
+        for entry in root()?.enum_keys() {
+            let name = entry.map_err(|_| Failure::Read)?;
+            let port = name.parse::<u16>().map_err(|_| Failure::Invalid)?;
+            if port.to_string() != name || port == 0 {
+                return Err(Failure::Invalid);
+            }
+            let key = open(port)?;
+            if value(&key, "Config")?.is_none() {
+                continue;
+            }
+            let (r, enabled) = load(&key, port)?;
+            manager.spawn(r, enabled)?;
+        }
+        Ok(manager)
+    }
+    fn spawn(&mut self, r: Rule, enabled: bool) -> R<()> {
+        let (stop, rx) = mpsc::channel();
+        let state = Arc::new(Mutex::new("observed=unknown initializing".into()));
+        let output = state.clone();
+        let thread = thread::Builder::new()
+            .spawn(move || monitor(r, enabled, rx, output))
+            .map_err(|_| Failure::Read)?;
+        self.workers.insert(
+            r.listen.port(),
+            Worker {
+                stop,
+                thread,
+                state,
+            },
+        );
+        Ok(())
+    }
+    pub fn command(&mut self, request: &str) -> R<String> {
+        let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
+        if parts == ["list"] {
+            let mut out = String::from("rules");
+            for (port, w) in &self.workers {
+                let state = if w.thread.is_finished() {
+                    "observed=unknown worker_failed".into()
+                } else {
+                    w.state.lock().map_err(|_| Failure::Read)?.clone()
+                };
+                out.push_str(&format!("\n127.0.0.1:{port} {state}"));
+            }
+            return Ok(out);
+        }
+        let [op, listen, rest @ ..] = parts.as_slice() else {
+            return Err(Failure::Invalid);
+        };
+        let port = listen
+            .parse::<u16>()
+            .ok()
+            .filter(|x| *x > 0)
+            .ok_or(Failure::Invalid)?;
+        let (r, enabled) = match (*op, rest) {
+            ("set", [target]) => (mapping(&format!("{port} {target}"))?, true),
+            ("enable" | "disable" | "remove", []) => {
+                let (r, on) = load(&open(port)?, port)?;
+                if *op == "remove" {
+                    if on || observe(r, false)?.1 {
+                        return Err(Failure::Conflict);
+                    }
+                    if let Some(worker) = self.workers.remove(&port) {
+                        worker.shutdown()
+                    }
+                    let key = open(port)?;
+                    if journal(&key)?.1.is_some() {
+                        return Err(Failure::Uncertain);
+                    }
+                    root()?
+                        .delete_subkey(port.to_string())
+                        .map_err(|_| Failure::Journal)?;
+                    return Ok("removed".into());
+                }
+                (r, *op == "enable")
+            }
+            _ => return Err(Failure::Invalid),
+        };
+        if !self.workers.contains_key(&port) && self.workers.len() >= 128 {
+            return Err(Failure::Invalid);
+        }
+        let (key, _) = root()?
+            .create_subkey(port.to_string())
+            .map_err(|_| Failure::Journal)?;
+        let (_, old) = journal(&key)?;
+        if old.is_some_and(|o| o.listen != r.listen) {
+            return Err(Failure::Uncertain);
+        }
+        if enabled {
+            let mut sys = System {
+                key: open(port)?,
+                port,
+                revision: 0,
+            };
+            let snapshot = sys.read()?;
+            if snapshot.mappings.iter().any(|m| Some(*m) != old)
+                || (snapshot.mappings.is_empty() && !snapshot.listeners.is_empty())
+            {
+                return Err(Failure::Conflict);
+            }
+        }
+        if let Some(worker) = self.workers.remove(&port) {
+            worker.shutdown()
+        }
+        key.set_value(
+            "Config",
+            &format!("{} {}", if enabled { "on" } else { "off" }, r.target),
+        )
+        .map_err(|_| Failure::Journal)?;
+        self.spawn(r, enabled)?;
+        Ok("accepted".into())
     }
 }
 

@@ -76,6 +76,45 @@ try {
         netsh interface portproxy delete v4tov4 listenaddress=127.0.0.1 listenport=$entry
         if ($LASTEXITCODE) { throw 'Cannot remove fixture' }
     }
+    Remove-ItemProperty $key Desired
+    Remove-ItemProperty $key Deployment
+    function Invoke-Rule([string[]]$Words) {
+        $result = & $exe @Words
+        if ($LASTEXITCODE) { throw "Command failed $Words" }
+        return $result
+    }
+    function Wait-Rule([int]$Port, [string]$Expected) {
+        foreach ($i in 1..30) {
+            $lines = Invoke-Rule @('list')
+            if ($lines -match "^127\.0\.0\.1:$Port .*config_state=Match listener_ready=$Expected ") { return }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "Rule timeout $lines"
+    }
+    $second = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $second.Start()
+    $other = $second.LocalEndpoint.Port
+    $second.Stop()
+    Start-Service PortWeave
+    foreach ($p in $entry,$other) {
+        Invoke-Rule @('set',"$p","127.0.0.1:$port")
+        Wait-Rule $p 'true'
+    }
+    Restart-Service PortWeave
+    Wait-Rule $entry 'true'
+    Wait-Rule $other 'true'
+    Invoke-Rule @('disable',"$entry")
+    Wait-Rule $entry 'false'
+    Wait-Rule $other 'true'
+    Invoke-Rule @('enable',"$entry")
+    Wait-Rule $entry 'true'
+    foreach ($p in $entry,$other) {
+        Invoke-Rule @('disable',"$p")
+        Wait-Rule $p 'false'
+        Invoke-Rule @('remove',"$p")
+    }
+    if ((Invoke-Rule @('list')) -ne 'rules') { throw 'Residual config' }
+    Stop-Service PortWeave
 } finally {
     $svc.Refresh()
     if ($svc.Status -ne 'Stopped') { Stop-Service -InputObject $svc }

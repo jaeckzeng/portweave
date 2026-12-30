@@ -32,7 +32,8 @@ use windows_sys::{
 
 const NAME: &str = "PortWeave";
 const PIPE: &str = r"\\.\pipe\PortWeave.Status.v1";
-const FRAME: usize = 96;
+const FRAME: usize = 65536;
+const REQUEST: usize = 256;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 define_windows_service!(dispatch, service_main);
 
@@ -77,14 +78,21 @@ fn service_main(_: Vec<OsString>) {
         let state = crate::proxy::startup()
             .map(str::to_owned)
             .unwrap_or_else(|e| format!("error-{e:?}"));
-        let mut frame = [0u8; FRAME];
+        let mut manager = crate::proxy::Manager::start();
         let line = format!("PortWeave/1 service=running forwarding={state}");
-        frame[..line.len()].copy_from_slice(line.as_bytes());
         handle.set_service_status(report(ServiceState::Running, 0))?;
-        let mut sent = None;
+        let mut session = Session::default();
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
-            tick(&mut pipe, &mut sent, &frame)?;
+            tick(&mut pipe, &mut session, |req| {
+                if req == "status" {
+                    return line.clone();
+                }
+                match manager.as_mut() {
+                    Ok(m) => m.command(req).unwrap_or_else(|e| format!("error {e:?}")),
+                    Err(e) => format!("error {e:?}"),
+                }
+            })?;
         }
         Ok(())
     };
@@ -103,7 +111,7 @@ fn create() -> io::Result<File> {
     // SAFETY: the descriptor is owned until CreateNamedPipe returns. Handles are not inherited.
     unsafe {
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            w!("D:P(A;;GA;;;SY)(A;;GR;;;BA)"),
+            w!("D:P(A;;GA;;;SY)(A;;GRGW;;;BA)"),
             1,
             &mut descriptor,
             null_mut(),
@@ -119,11 +127,11 @@ fn create() -> io::Result<File> {
         let name: Vec<_> = PIPE.encode_utf16().chain([0]).collect();
         let raw = CreateNamedPipeW(
             name.as_ptr(),
-            PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
-            512,
-            0,
+            FRAME as u32,
+            REQUEST as u32,
             0,
             &attrs,
         );
@@ -136,7 +144,16 @@ fn create() -> io::Result<File> {
     }
 }
 
-fn tick(pipe: &mut File, sent: &mut Option<Instant>, frame: &[u8]) -> io::Result<()> {
+#[derive(Default)]
+struct Session {
+    start: Option<Instant>,
+    sent: bool,
+}
+fn tick(
+    pipe: &mut File,
+    session: &mut Session,
+    reply: impl FnOnce(&str) -> String,
+) -> io::Result<()> {
     let raw = pipe.as_raw_handle();
     // SAFETY: the file remains open, with synchronous, nonwaiting I/O.
     let connected = unsafe { ConnectNamedPipe(raw, null_mut()) };
@@ -147,32 +164,73 @@ fn tick(pipe: &mut File, sent: &mut Option<Instant>, frame: &[u8]) -> io::Result
     };
     match state {
         ERROR_PIPE_LISTENING => return Ok(()),
-        ERROR_PIPE_CONNECTED if sent.is_none() => match pipe.write_all(frame) {
-            Ok(()) => {
-                *sent = Some(Instant::now());
+        ERROR_PIPE_CONNECTED
+            if session.start.get_or_insert_with(Instant::now).elapsed()
+                < Duration::from_secs(3) =>
+        {
+            if session.sent {
                 return Ok(());
             }
-            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => (),
-            Err(e) => return Err(e),
-        },
-        ERROR_PIPE_CONNECTED if sent.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) => {
-            return Ok(())
+            let mut available = 0;
+            // SAFETY: pipe remains open; only the available byte count is requested.
+            if unsafe { PeekNamedPipe(raw, null_mut(), 0, null_mut(), &mut available, null_mut()) }
+                != 0
+            {
+                if available < REQUEST as u32 {
+                    return Ok(());
+                }
+                let mut req = [0; REQUEST];
+                if pipe.read_exact(&mut req).is_ok() {
+                    let text = std::str::from_utf8(&req)
+                        .unwrap_or("")
+                        .trim_end_matches(char::from(0));
+                    let answer = reply(text);
+                    let answer = if answer.len() > FRAME {
+                        "error frame-limit"
+                    } else {
+                        &answer
+                    };
+                    let mut buf = vec![0; FRAME];
+                    buf[..answer.len()].copy_from_slice(answer.as_bytes());
+                    if pipe.write_all(&buf).is_ok() {
+                        session.sent = true;
+                        return Ok(());
+                    }
+                }
+            }
         }
         ERROR_PIPE_CONNECTED | ERROR_NO_DATA | ERROR_BROKEN_PIPE => (),
         other => return Err(io::Error::from_raw_os_error(other as i32)),
     }
     unsafe { DisconnectNamedPipe(raw) };
-    *sent = None;
+    *session = Session::default();
     Ok(())
 }
 
-pub fn status() -> Result<()> {
+pub fn request(command: &str) -> Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
     let service = manager.open_service(NAME, ServiceAccess::QUERY_STATUS)?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
-        .open(PIPE)?;
+    if command.len() >= REQUEST || !command.is_ascii() {
+        return Err("invalid request".into());
+    }
+    let start = Instant::now();
+    let mut file = loop {
+        match OpenOptions::new()
+            .write(true)
+            .read(true)
+            .custom_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
+            .open(PIPE)
+        {
+            Ok(f) => break f,
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+                    && start.elapsed() < Duration::from_secs(4) =>
+            {
+                std::thread::sleep(Duration::from_millis(25))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
     let mut pid = 0;
     // SAFETY: file and output storage remain live during the call.
     if unsafe { GetNamedPipeServerProcessId(file.as_raw_handle(), &mut pid) } == 0 {
@@ -182,13 +240,17 @@ pub fn status() -> Result<()> {
     if state.current_state != ServiceState::Running || state.process_id != Some(pid) {
         return Err("unexpected pipe server".into());
     }
+    let mut req = [0; REQUEST];
+    req[..command.len()].copy_from_slice(command.as_bytes());
+    file.write_all(&req)?;
     let mut bytes = vec![0; FRAME];
     file.read_exact(&mut bytes)?;
     let line = std::str::from_utf8(&bytes)?.trim_end_matches(char::from(0));
-    if !line.starts_with("PortWeave/1 service=running forwarding=")
-        || line.chars().any(char::is_control)
-    {
-        return Err("unexpected status frame".into());
+    if line.chars().any(|c| c.is_control() && c != '\n') {
+        return Err("invalid response".into());
+    }
+    if line.starts_with("error ") {
+        return Err(line.to_owned().into());
     }
     println!("{line}");
     Ok(())
