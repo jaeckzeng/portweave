@@ -8,3 +8,4 @@ dist/
 *.pfx
 *.dpapi
 secrets/
+/desktop/src-tauri/gen/

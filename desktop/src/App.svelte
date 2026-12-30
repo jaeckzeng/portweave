@@ -1,0 +1,406 @@
+<script>
+  import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { parse, action, endpoint } from "./state.js";
+  import logo from "./logo.svg";
+  import Connections from "./Connections.svelte";
+  import Topology from "./Topology.svelte";
+  let rows = $state([]),
+    profiles = $state([]),
+    order = $state([]),
+    selected = $state(""),
+    term = $state(""),
+    filter = $state("全部"),
+    failure = $state(""),
+    message = $state(""),
+    connected = $state(false),
+    last = $state("");
+  let pending = $state(false),
+    loading = false,
+    compact = $state(false),
+    editor = $state(),
+    editing = $state(false),
+    kind = $state("Windows"),
+    listen = $state(""),
+    target = $state(""),
+    name = $state(""),
+    profile = $state(""),
+    formError = $state("");
+  let sortField = $state(""),
+    ascending = $state(true);
+  const send = (...words) => invoke("manage", { words });
+  const stamp = () => new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  const kinds = ["Windows", "SSH-L", "SSH-R"];
+  let visible = $derived(
+    order
+      .map((id) => rows.find((r) => r.id === id))
+      .filter(
+        (r) =>
+          r &&
+          (filter === "全部" || filter === r.kind) &&
+          [r.listen, r.target, r.name, r.left, r.right, r.status, r.via]
+            .join(" ")
+            .toLowerCase()
+            .includes(term.toLowerCase()),
+      ),
+  );
+  let current = $derived(visible.find((r) => r.id === selected) || visible[0]);
+  let pr = $derived(profiles.find((p) => p.name === profile));
+  let preview = $derived({
+    kind,
+    listen: kind === "Windows" ? "127.0.0.1:" + listen : listen,
+    target,
+    left: kind === "SSH-R" ? pr?.host || "远程" : "本机",
+    right: kind === "SSH-L" ? pr?.host || "远程" : "本机",
+    via: kind === "Windows" ? "Portproxy" : kind,
+    detail:
+      kind === "Windows"
+        ? "TCP · 系统路由"
+        : pr
+          ? pr.host + ":" + pr.port
+          : "请选择连接",
+  });
+  async function refresh() {
+    if (loading || pending) return;
+    loading = true;
+    try {
+      const snap = parse(await send("snapshot"));
+      rows = snap.rows;
+      profiles = snap.profiles;
+      const ids = new Set(rows.map((r) => r.id));
+      order = order
+        .filter((id) => ids.has(id))
+        .concat(rows.map((r) => r.id).filter((id) => !order.includes(id)));
+      last = stamp();
+      connected = true;
+      failure = "";
+    } catch (e) {
+      failure = String(e);
+      connected = false;
+      rows = [];
+      profiles = [];
+      order = [];
+    } finally {
+      loading = false;
+    }
+  }
+  onMount(() => {
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  });
+  function sort(field) {
+    ascending = sortField === field ? !ascending : true;
+    sortField = field;
+    order = [...rows]
+      .sort(
+        (a, b) =>
+          String(a[field]).localeCompare(String(b[field]), "zh", {
+            numeric: true,
+          }) * (ascending ? 1 : -1),
+      )
+      .map((r) => r.id);
+  }
+  async function run(words) {
+    if (pending) return false;
+    pending = true;
+    message = "";
+    try {
+      await send(...words);
+      message = "已提交 · 请核对实际状态";
+      return true;
+    } catch (e) {
+      message = String(e);
+      formError = message;
+      return false;
+    } finally {
+      pending = false;
+      await refresh();
+    }
+  }
+  function edit(row) {
+    editing = !!row;
+    kind = row?.kind || "Windows";
+    name = row?.name || "";
+    profile = row?.profile || profiles[0]?.name || "";
+    listen =
+      kind === "Windows" ? row?.listen.split(":").at(-1) || "" : row.listen;
+    target = row?.target || "";
+    formError = "";
+    editor.showModal();
+  }
+  async function save() {
+    if (kind !== "Windows" && !profile) {
+      formError = "请先在 SSH 管理中创建连接配置";
+      return;
+    }
+    if (
+      kind === "Windows" &&
+      !editing &&
+      rows.some(
+        (r) => r.listen === "127.0.0.1:" + listen && r.kind === "Windows",
+      )
+    ) {
+      formError = "该入口已存在，请选择已有规则编辑";
+      return;
+    }
+    const words =
+      kind === "Windows"
+        ? ["set", listen, target]
+        : [
+            "ssh",
+            editing ? "edit" : "add",
+            name,
+            profile,
+            kind.slice(-1),
+            listen,
+            target,
+          ];
+    if (await run(words)) {
+      selected = kind === "Windows" ? "tcp/127.0.0.1:" + listen : "ssh/" + name;
+      editor.close();
+    }
+  }
+</script>
+
+<header>
+  <img src={logo} alt="" /><strong>PortWeave</strong><i></i><span>
+    转发管理
+  </span>
+  <div class="spacer"></div>
+  <span class={["signal", { online: connected }]}>
+    ●　{connected ? "服务在线" : "服务未连接"}
+  </span><small>{last ? "更新于 " + last : "等待快照"}</small>
+</header>
+<main>
+  <section class="headline">
+    <h1>转发规则</h1>
+    <div class="stats">
+      <b>{rows.length}</b> 条规则
+      <b class="online">{rows.filter((r) => r.status === "监听中").length}</b>
+      监听中 <b class="danger">{rows.filter((r) => r.error).length}</b> 异常
+    </div>
+    <div class="spacer"></div>
+    <Connections {profiles} {send} {refresh} disabled={!connected || pending} />
+    <button
+      class="primary"
+      disabled={!connected || pending}
+      onclick={() => edit(null)}
+    >
+      ＋　新建规则
+    </button>
+  </section>
+  <section class="card listing">
+    <div class="tools">
+      {#each ["全部", ...kinds] as k}<button
+          class={{ chosen: filter === k }}
+          onclick={() => (filter = k)}
+        >
+          {k}
+        </button>{/each}
+      <div class="spacer"></div>
+      <input
+        type="search"
+        placeholder="搜索主机、IP、端口或名称"
+        aria-label="搜索"
+        bind:value={term}
+      />
+      <button onclick={() => (compact = !compact)}>
+        {compact ? "标准行高" : "紧凑行高"}
+      </button>
+    </div>
+    <div class="scroll">
+      <table class={{ compact }}>
+        <thead>
+          <tr>
+            {#each [["listen", "监听入口"], ["target", "目标地址"], ["kind", "类型"], ["match", "配置核对"], ["status", "监听状态"], ["name", "名称"]] as col}
+              <th>
+                <button onclick={() => sort(col[0])}>
+                  {col[1]}
+                  {sortField === col[0] ? (ascending ? "↑" : "↓") : "↕"}
+                </button>
+              </th>
+            {/each}
+            <th>拓扑</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each visible as row (row.id)}
+            <tr
+              class={{ selected: current?.id === row.id }}
+              onclick={() => (selected = row.id)}
+            >
+              <td>
+                <button class="address" onclick={() => (selected = row.id)}>
+                  {row.listen}
+                </button><small>{row.left}</small>
+              </td>
+              <td>
+                <b class="mono">
+                  → {row.observed &&
+                  !["none", "unknown"].includes(row.observed) &&
+                  row.match !== "已过期"
+                    ? row.observed
+                    : row.target}
+                </b><small>
+                  {row.right} · {row.observed &&
+                  !["none", "unknown"].includes(row.observed) &&
+                  row.match !== "已过期"
+                    ? "实测映射"
+                    : "配置值"}
+                </small>
+              </td>
+              <td>{row.kind}</td><td>{row.match}</td><td>
+                <span class={"badge " + row.tone}>● {row.status}</span>
+              </td>
+              <td>{row.name || "—"}</td><td class={"mini " + row.tone}>
+                {row.kind === "Windows" ? "□ → □" : "□ ⇢ ◇ ⇢ □"}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      {#if !visible.length}
+        <div class="empty">
+          <b>
+            {failure
+              ? "无法连接本机服务"
+              : !rows.length
+                ? "尚无转发规则"
+                : "没有匹配项"}
+          </b>
+          <p>
+            {failure
+              ? "请检查 PortWeave 服务状态与本机管理权限。"
+              : !rows.length
+                ? "创建 Windows 端口转发或 SSH 隧道。"
+                : "请调整搜索条件或类型筛选。"}
+          </p>
+          {#if failure}<small>{failure}</small><button onclick={refresh}>
+              重新连接
+            </button>{/if}
+        </div>
+      {/if}
+    </div>
+  </section>
+  {#if current}
+    <section class="card detail">
+      <div class="tools">
+        <strong>{current.kind}　{current.name || current.listen}</strong><small>
+          {current.sample
+            ? "采集于 " +
+              new Date(Number(current.sample) * 1000).toLocaleTimeString(
+                "zh-CN",
+              )
+            : ""}
+        </small>
+        <div class="spacer"></div>
+        {#if current.kind === "Windows" || !current.enabled}<button
+            onclick={() => edit(current)}
+          >
+            编辑
+          </button>{/if}
+        <button
+          disabled={pending}
+          onclick={() =>
+            run(action(current, current.enabled ? "disable" : "enable"))}
+        >
+          {current.enabled ? "停用" : "启用"}
+        </button>
+        {#if !current.enabled}<button
+            disabled={pending}
+            class="danger"
+            onclick={() => {
+              if (confirm("确认删除已停用规则？"))
+                run(action(current, "remove"));
+            }}
+          >
+            删除
+          </button>{/if}
+      </div>
+      <div class="split">
+        <div class="path"><Topology row={current} /></div>
+        <div class="compare">
+          <div>保存配置 <b>{current.target}</b></div>
+          <div>当前应生效 <b>{endpoint(current.desired)}</b></div>
+          <div>
+            实际观测 <b class={{ danger: current.match === "不一致" }}>
+              {current.match === "已过期"
+                ? "已过期"
+                : endpoint(current.observed)}
+            </b>
+          </div>
+          <div>目标可达性 <b>未探测</b></div>
+        </div>
+      </div>
+    </section>
+  {/if}
+  <footer>
+    <span role="status">{message || "本地管理 · 每秒刷新"}</span><span>
+      {visible.length} / {rows.length} 条
+    </span>
+  </footer>
+</main>
+<dialog bind:this={editor}>
+  <form
+    onsubmit={(e) => {
+      e.preventDefault();
+      save();
+    }}
+  >
+    <h2>{editing ? "编辑规则" : "新建规则"}</h2>
+    <label>
+      转发类型<select
+        bind:value={kind}
+        disabled={editing}
+        onchange={() => (listen = "")}
+      >
+        {#each kinds as k}<option>{k}</option>{/each}
+      </select>
+    </label>
+    {#if kind !== "Windows"}
+      <label>
+        规则名称<input
+          disabled={editing}
+          required
+          pattern="[a-z0-9_.\-]+"
+          bind:value={name}
+        />
+      </label>
+      <label>
+        连接配置<select bind:value={profile}>
+          <option value="">请选择连接</option>{#each profiles as p}<option
+              value={p.name}
+            >
+              {p.name} · {p.host}:{p.port}
+            </option>{/each}
+        </select>
+      </label>
+    {/if}
+    <label>
+      {kind === "Windows" ? "本机回环监听端口" : "监听 IP:端口"}<input
+        required
+        disabled={editing && kind === "Windows"}
+        bind:value={listen}
+        placeholder={kind === "Windows" ? "8080" : "127.0.0.1:8080"}
+      />
+    </label>
+    <label>
+      目标 IP:端口<input
+        required
+        bind:value={target}
+        placeholder="192.0.2.1:80"
+      />
+    </label>
+    <Topology row={preview} preview />
+    {#if formError}<p class="danger">{formError}</p>{/if}
+    <div class="actions">
+      <button type="button" onclick={() => editor.close()}>取消</button><button
+        disabled={pending}
+        class="primary"
+      >
+        {kind === "Windows" ? "保存并启用" : "保存为停用"}
+      </button>
+    </div>
+  </form>
+</dialog>

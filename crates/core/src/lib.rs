@@ -88,3 +88,6 @@ mod tests {
         }
     }
 }
+pub mod agent;
+pub mod portproxy;
+pub mod ssh;

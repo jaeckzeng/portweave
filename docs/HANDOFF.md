@@ -1,3 +1,17 @@
 main 首次文档基线。用 git rev-list --max-parents=0 HEAD 定位。下一分支 chore/p0-1-bootstrap，建立独立 Rust 核心与 CI。
 
 P0.1 分支 chore/p0-1-bootstrap，基线 c331bd7。受测核心 SHA 用 git log -1 --format=%H -- crates/core 定位。Linux Rust 1.101.0 下 bash scripts/setup.sh 与 pwsh -File scripts/setup.ps1 均通过，Clippy 和格式检查通过。CI 固定 1.90.0。尚未实现客户端路径验证、Agent、实际转发和安装器。下一步见 LOCAL-TEST.md，先在 P1 功能分支构建可测试服务。
+
+## feat/p1-service
+
+基线 54733ab，服务 2b3c7b9 的 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52745025142) 已通过。最新核心提交用 git log -1 --format=%H -- crates/core/src/portproxy.rs 定位。cargo test --workspace --locked 通过 10 项，Windows MSVC 目标 Clippy 通过。已实现 SCM 和管理员只读状态管道。下一步接入受保护的部署日志和 Windows 映射、监听归属回读，完成写前复核和小范围 A01/A02，再开发管理命令、SSH 私有 Agent 与 UI。禁止将模拟测试标为产品验收。
+feat/p1-service 延续 PR #2。7d71d97 的 [Windows CI](https://github.com/jaeckzeng/portweave/actions/runs/52748318264) 已通过。新增外部同目标冲突与 PID 测试随分支 CI 复核。下一步为独立多规则存储、状态实时回读、可恢复错误的有界退避以及管理接口。
+feat/p1-service 的 fc167d0 已通过 [双平台 CI](https://github.com/jaeckzeng/portweave/actions/runs/52749333094)。本地 cargo test --workspace --locked 10 项通过，Windows MSVC Clippy 通过。单条规则监控已减少空闲重复回读。按 V1.0.4 和决策继续 P1 SSH、管理 UI、运行状态，后续 P2–P5。用户要求全部云端开发完成后才通知测试。
+e6866c3 在 Windows 实测 9.5p2 和 10.4p1 均连接私有管道，首帧不为身份查询。跟进探针解析 session-bind。尚未实现签名，不能标记 A30 通过。
+22c29c3 的 [Windows SSH 实测](https://github.com/jaeckzeng/portweave/actions/runs/52749932059) 确认系统 9.5p2 和候选 10.4p1 均使用 SSH_AUTH_SOCK 私有管道。空探针拒绝扩展后收到身份请求。后续实现真实 Agent 必须鉴权并校验连接及服务器身份，不能以探针代替安全实现。crates/service/src/dpapi.rs 是账户范围适配层，未集成受限 ACL、原生文件导入或服务重启。下一步继续 P1。
+feat/p1-service c83e10d 已通过 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52750826734)。cargo test --workspace --locked 14 项 Linux 核心通过。crates/core/src/agent.rs 是独立签名协议状态机，下一步用私有命名管道和实际双 OpenSSH 客户端验证端到端认证，再连接服务托管密钥。key-import --allow-unattended PATH 与 key-info ID 仅支持 Ed25519。未完成正式安装账户和实机验收。
+feat/p1-service 的 292ae48 已通过 [SSH-L/R 集成](https://github.com/jaeckzeng/portweave/actions/runs/52751338975)。新增 ManagedChild 和精简包复验见后续 push CI。下一步将可信程序路径、连接配置、主机 pin、托管凭证和 SSH worker 接入 SCM 管理接口。不可允许客户端指定可执行文件。继续 P1 至 P5，未到通知实机测试阶段。
+feat/p1-service f3f6172 的 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52752309646) 日志确认三次 SCM 数据往返。后续提交补充凭证引用和删除检查。Linux cargo test --workspace --locked 14 项及 MSVC Clippy 通过。下一步为 P1 统一桌面界面、拓扑、管理错误与运行状态，随后 P2–P5。
+feat/p1-service，基线 c606ad0。最新 SSH 管理实现用 git log -1 -- desktop/src/Connections.svelte 定位。Linux cargo test --workspace --locked 14 项、MSVC Clippy、desktop 下 npm run check、npm test 3 项、npm run build、PW_BROWSER=/usr/bin/chromium npm run e2e 2 项通过。浏览器使用模拟 IPC。继续 P1 连接测试、错误分类、规则编辑和服务控制，再推进 P2–P5，未到实机通知阶段。
+feat/p1-service，4c55497 后新增 SSH test/test-result，Linux 15 项通过，MSVC Clippy、Svelte 检查、构建和两项浏览器测试通过。跟踪 Windows test-managed-ssh.ps1。
+feat/p1-service，df780b2 后本地 16 项核心、3 项前端单测、2 项浏览器测试、MSVC Clippy 通过。待复核 Windows CI 密钥枚举、端口重叠及停用规则编辑。
