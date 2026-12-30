@@ -10,3 +10,4 @@ P1 c83e10d 在 Windows CI 通过账户密钥库与加密 Ed25519 跨服务重启
 292ae48 Windows CI 已通过两个客户端的受限 Agent 认证和 L/R 数据往返。服务重启凭证测试和数据通道测试目前独立。
 P1 f3f6172 托管密钥经 SCM 实际 SSH-L 传输、断线重连、客户端切换及服务重启验证成功。新增凭证别名、依赖检查、按配置替换及删除。
 P1 c606ad0 的 [双平台及桌面构建](https://github.com/jaeckzeng/portweave/actions/runs/52753322132) 通过。统一列表、预览、SSH 配置及原生私钥导入已编码。新增浏览器模拟两项通过，Windows 原生交互尚待实测。
+P1 新增 SSH 连接测试及无转发参数单测。Windows CI 用独立认证后断开的回环会话验证。

@@ -25,6 +25,14 @@ try {
     $temp.Stop()
     Invoke-SSHControl @('client','system')
     Invoke-SSHControl @('profile','demo','127.0.0.1',"$serverPort",'fixture',$Reference,$fields[1],$fields[2])
+    $token = Invoke-SSHControl @('test','demo')
+    foreach ($i in 1..100) {
+        $result = Invoke-SSHControl @('test-result',$token)
+        if ($result -ne 'pending') { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($result -ne 'authenticated') { throw "SSH test failed ($result)" }
+    Write-Output 'SSH authentication without forwarding verified'
     Invoke-SSHControl @('add','probe','demo','L',"127.0.0.1:$entry",'127.0.0.1:19876')
     Invoke-SSHControl @('alias',$Reference,'fixture-key')
     if (!((Invoke-SSHControl @('keys')) -match 'alias=fixture-key profiles=demo')) { throw 'Missing credential metadata' }

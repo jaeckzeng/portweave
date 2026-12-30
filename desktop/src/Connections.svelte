@@ -59,6 +59,17 @@
     key = "";
     verified = false;
   }
+  async function testConnection(profile) {
+    const token = await ssh("test", profile);
+    for (let count = 0; count < 100; count++) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const result = await ssh("test-result", token);
+      if (result === "authenticated")
+        return profile + " · SSH 公钥认证成功，未测试转发权限";
+      if (result !== "pending") throw Error("SSH 连接测试失败 · " + result);
+    }
+    throw Error("未在时限内确认认证结果");
+  }
   async function replace(profile) {
     busy = true;
     try {
@@ -169,6 +180,12 @@
           <div>
             <b>{p.name}　{p.user}@{p.host}:{p.port}</b><small>{p.pin}</small>
           </div>
+          <button
+            disabled={busy}
+            onclick={() => perform(() => testConnection(p.name))}
+          >
+            测试连接
+          </button>
           <button disabled={busy} onclick={() => replace(p.name)}>
             替换凭证
           </button>

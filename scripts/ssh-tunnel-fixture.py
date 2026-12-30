@@ -44,12 +44,16 @@ with socket.socket() as listener:
         f"[127.0.0.1]:{port} {host.get_name()} {host.get_base64()}\n", encoding="ascii"
     )
     (directory / "ready").write_text(str(port), encoding="ascii")
-    for attempt in range(3 if mode == "service" else 1):
+    for attempt in range(4 if mode == "service" else 1):
         conn, _ = listener.accept()
         with conn, paramiko.Transport(conn) as transport:
             peer = Peer()
             transport.add_server_key(host)
             transport.start_server(server=peer)
+            if mode == "service" and attempt == 0:
+                if transport.accept(15) is not None or transport.is_active():
+                    raise RuntimeError("authentication test opened channel or did not disconnect")
+                continue
             if mode in ("local", "service"):
                 channel = transport.accept(15)
                 if channel is None:
@@ -59,7 +63,7 @@ with socket.socket() as listener:
                     if channel.recv(1) != b"A":
                         raise RuntimeError("incorrect payload")
                     channel.sendall(b"B")
-                    if mode == "service" and attempt > 0:
+                    if mode == "service" and attempt > 1:
                         while transport.is_active():
                             threading.Event().wait(0.05)
             else:

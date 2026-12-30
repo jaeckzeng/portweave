@@ -33,6 +33,12 @@ fn valid_host(host: &str) -> bool {
 }
 impl Tunnel<'_> {
     pub fn arguments(&self) -> Result<Vec<String>, Invalid> {
+        self.build(true)
+    }
+    pub fn authentication_only(&self) -> Result<Vec<String>, Invalid> {
+        self.build(false)
+    }
+    fn build(&self, forward: bool) -> Result<Vec<String>, Invalid> {
         if self.port == 0 || !valid_host(self.server) {
             return Err(Invalid::Server);
         }
@@ -87,13 +93,16 @@ impl Tunnel<'_> {
         .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
-        let flag = match self.direction {
-            Direction::Local => "-L",
-            Direction::Remote => "-R",
-        };
+        if forward {
+            let flag = match self.direction {
+                Direction::Local => "-L",
+                Direction::Remote => "-R",
+            };
+            argv.extend([flag.into(), format!("{}:{}", self.listener, self.target)]);
+        } else {
+            argv.extend(["-v".into(), "-o".into(), "ClearAllForwardings=yes".into()]);
+        }
         argv.extend([
-            flag.into(),
-            format!("{}:{}", self.listener, self.target),
             "-p".into(),
             self.port.to_string(),
             "-l".into(),
@@ -115,6 +124,23 @@ mod tests {
             listener: "127.0.0.1:8080".parse().unwrap(),
             target: "[::1]:80".parse().unwrap(),
         }
+    }
+    #[test]
+    fn authentication_has_no_shell_or_forward() {
+        let args = example().authentication_only().unwrap();
+        for required in [
+            "-N",
+            "-T",
+            "ClearAllForwardings=yes",
+            "StrictHostKeyChecking=yes",
+            "BatchMode=yes",
+        ] {
+            assert!(args.iter().any(|x| x == required))
+        }
+        assert!(!args
+            .iter()
+            .any(|x| matches!(x.as_str(), "-L" | "-R" | "-D")));
+        assert_eq!(args.last().unwrap(), "host.example");
     }
     #[test]
     fn explicit_direction_and_three_ports() {

@@ -84,16 +84,21 @@ impl Profile {
             credential: key.to_string(),
             host: pin,
         };
-        let sample = Tunnel {
-            server: &profile.server,
-            port: profile.port,
-            user: &profile.user,
+        profile
+            .sample()
+            .authentication_only()
+            .map_err(|_| "invalid host or user")?;
+        Ok(profile)
+    }
+    fn sample(&self) -> Tunnel<'_> {
+        Tunnel {
+            server: &self.server,
+            port: self.port,
+            user: &self.user,
             direction: Direction::Local,
             listener: ([127, 0, 0, 1], 1).into(),
             target: ([127, 0, 0, 1], 2).into(),
-        };
-        sample.arguments().map_err(|_| "invalid host or user")?;
-        Ok(profile)
+        }
     }
     fn identity(&self) -> String {
         if self.port == 22 {
@@ -205,7 +210,7 @@ impl Drop for Worker {
         }
     }
 }
-fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
+fn attempt(rule: Option<&Rule>, p: &Profile, control: &Control) -> Result<()> {
     let src = client::source().map_err(|_| "client-selection")?;
     let exe = Client::resolve(&src).map_err(|_| "client-unavailable-or-untrusted")?;
     let (_, key) = credential::load(&p.credential).map_err(|_| "credential-decryption")?;
@@ -218,7 +223,11 @@ fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
     let directory = HostDirectory::create(&pin).map_err(|_| "protected-directory")?;
     let pipe = PrivatePipe::new().map_err(|_| "private-agent")?;
     let mut cmd = exe.command().map_err(|_| "client-path")?;
-    cmd.args(rule.tunnel(p).arguments().map_err(|_| "arguments")?)
+    let args = match rule {
+        Some(r) => r.tunnel(p).arguments(),
+        None => p.sample().authentication_only(),
+    };
+    cmd.args(args.map_err(|_| "arguments")?)
         .current_dir(directory.path())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -230,12 +239,21 @@ fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
     let mut stderr = ssh.child().stderr.take().ok_or("diagnostic-pipe")?;
     let reason = Arc::new(Mutex::new("disconnected"));
     let classify = reason.clone();
-    thread::spawn(move || {
+    let authenticated = Arc::new(AtomicBool::new(false));
+    let confirmed = authenticated.clone();
+    let reader = thread::spawn(move || {
+        let mut public_key = false;
         use std::io::{BufRead, BufReader};
         for line in BufReader::new(&mut stderr)
             .lines()
             .map_while(std::result::Result::ok)
         {
+            if line.starts_with("Authenticated to ") && line.ends_with("using \"publickey\".") {
+                public_key = true;
+            }
+            if public_key && line.starts_with("debug1: Entering interactive session.") {
+                confirmed.store(true, Ordering::Release);
+            }
             let why = if line.contains("Host key verification failed")
                 || line.contains("HOST IDENTIFICATION HAS CHANGED")
             {
@@ -265,6 +283,8 @@ fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
         return Ok(());
     }
     if result.is_err() {
+        drop(ssh);
+        let _ = reader.join();
         let why = *reason.lock().unwrap();
         return Err(if why == "disconnected" {
             "agent-or-handshake"
@@ -272,6 +292,7 @@ fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
             why
         });
     }
+    let deadline = Instant::now() + Duration::from_secs(5);
     while !control.stopped() {
         if ssh
             .child()
@@ -279,8 +300,19 @@ fn attempt(rule: &Rule, p: &Profile, control: &Control) -> Result<()> {
             .map_err(|_| "process-query")?
             .is_some()
         {
+            let _ = reader.join();
             return Err(*reason.lock().unwrap());
         }
+        let Some(rule) = rule else {
+            if authenticated.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("authentication-unconfirmed");
+            }
+            thread::park_timeout(Duration::from_millis(50));
+            continue;
+        };
         let pid = ssh.child().id();
         let ready = match rule.direction {
             Direction::Remote => "unknown",
@@ -309,7 +341,7 @@ fn spawn(rule: Rule, p: Profile) -> Result<Worker> {
             while !shared.stopped() {
                 let since = Instant::now();
                 shared.update("connecting listener_ready=unknown".into());
-                match attempt(&rule, &p, &shared) {
+                match attempt(Some(&rule), &p, &shared) {
                     Ok(()) => break,
                     Err(reason) => {
                         if shared.stopped() {
@@ -338,6 +370,7 @@ pub struct Manager {
     workers: BTreeMap<String, Worker>,
     failures: BTreeMap<String, &'static str>,
     load_error: bool,
+    probe: Option<(String, Worker)>,
 }
 impl Drop for Manager {
     fn drop(&mut self) {
@@ -399,6 +432,51 @@ impl Manager {
     pub fn command(&mut self, s: &str) -> Result<String> {
         let parts = s.split_ascii_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
+            ["test", name] => {
+                if self
+                    .probe
+                    .as_ref()
+                    .is_some_and(|(_, w)| w.handle.as_ref().is_some_and(|h| !h.is_finished()))
+                {
+                    return Err("test busy");
+                }
+                let p = profile(name)?;
+                let token = format!(
+                    "{:032x}",
+                    u128::from_be_bytes(
+                        portweave::vault::random_id().map_err(|_| "random unavailable")?
+                    )
+                );
+                let control = Arc::new(Control {
+                    cancel: AtomicBool::new(false),
+                    state: Mutex::new("pending".into()),
+                });
+                let shared = control.clone();
+                let handle = thread::Builder::new()
+                    .spawn(move || {
+                        let outcome = match attempt(None, &p, &shared) {
+                            Ok(()) => "authenticated".to_string(),
+                            Err(reason) => format!("failed {reason}"),
+                        };
+                        shared.update(outcome);
+                    })
+                    .map_err(|_| "worker-start")?;
+                self.probe = Some((
+                    token.clone(),
+                    Worker {
+                        control,
+                        handle: Some(handle),
+                    },
+                ));
+                Ok(token)
+            }
+            ["test-result", token] => {
+                let (current, w) = self.probe.as_ref().ok_or("no test")?;
+                if current != token {
+                    return Err("test expired");
+                }
+                Ok(w.control.state.lock().map_err(|_| "test failed")?.clone())
+            }
             ["client"] => {
                 let name = client::source().map_err(|_| "selection unavailable")?;
                 Client::info(&name).map_err(|_| "client unavailable or untrusted")
