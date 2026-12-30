@@ -246,11 +246,11 @@ pub fn exchange(command: &[u8]) -> Result<()> {
 }
 
 // The probe only handles a fixed public marker. No caller-provided path or secret.
+pub(crate) const MARKER: &[u8] = b"PortWeave/v1/service-profile-check";
 fn check_vault() -> io::Result<&'static str> {
     use portweave::vault::Vault;
     use winreg::{enums::*, RegKey};
     use zeroize::Zeroizing;
-    const MARKER: &[u8] = b"PortWeave/v1/service-profile-check";
     let vault = Vault::service()?;
     let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(r"SOFTWARE\PortWeave")?;
     let (id, report) = match key.get_value::<String, _>("ProfileCheckV1") {

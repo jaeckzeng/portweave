@@ -46,6 +46,24 @@ pub fn load(text: &str) -> Result<([u8; 16], Ed25519Keypair)> {
     let pair = decode(&Vault::service()?.load(&id)?)?;
     Ok((id, pair))
 }
+pub fn entry(vault: &Vault, id: [u8; 16]) -> Option<String> {
+    let data = vault.load(&id);
+    if data
+        .as_ref()
+        .is_ok_and(|bytes| bytes.as_slice() == crate::windows::MARKER)
+    {
+        return None;
+    }
+    Some(data.ok().and_then(|bytes| decode(&bytes).ok()).map_or_else(
+        || {
+            format!(
+                "credential {:032x} ed25519 unavailable",
+                u128::from_be_bytes(id)
+            )
+        },
+        |pair| description(id, pair),
+    ))
+}
 pub fn info(text: &str) -> Result<String> {
     let (id, pair) = load(text)?;
     Ok(description(id, pair))

@@ -121,9 +121,10 @@
   function edit(row) {
     editing = !!row;
     kind = row?.kind || "Windows";
-    name = "";
-    profile = profiles[0]?.name || "";
-    listen = row?.listen.split(":").at(-1) || "";
+    name = row?.name || "";
+    profile = row?.profile || profiles[0]?.name || "";
+    listen =
+      kind === "Windows" ? row?.listen.split(":").at(-1) || "" : row.listen;
     target = row?.target || "";
     formError = "";
     editor.showModal();
@@ -146,7 +147,15 @@
     const words =
       kind === "Windows"
         ? ["set", listen, target]
-        : ["ssh", "add", name, profile, kind.slice(-1), listen, target];
+        : [
+            "ssh",
+            editing ? "edit" : "add",
+            name,
+            profile,
+            kind.slice(-1),
+            listen,
+            target,
+          ];
     if (await run(words)) {
       selected = kind === "Windows" ? "tcp/127.0.0.1:" + listen : "ssh/" + name;
       editor.close();
@@ -286,7 +295,9 @@
             : ""}
         </small>
         <div class="spacer"></div>
-        {#if current.kind === "Windows"}<button onclick={() => edit(current)}>
+        {#if current.kind === "Windows" || !current.enabled}<button
+            onclick={() => edit(current)}
+          >
             编辑
           </button>{/if}
         <button
@@ -349,7 +360,12 @@
     </label>
     {#if kind !== "Windows"}
       <label>
-        规则名称<input required pattern="[a-z0-9_.\-]+" bind:value={name} />
+        规则名称<input
+          disabled={editing}
+          required
+          pattern="[a-z0-9_.\-]+"
+          bind:value={name}
+        />
       </label>
       <label>
         连接配置<select bind:value={profile}>
@@ -364,7 +380,7 @@
     <label>
       {kind === "Windows" ? "本机回环监听端口" : "监听 IP:端口"}<input
         required
-        disabled={editing}
+        disabled={editing && kind === "Windows"}
         bind:value={listen}
         placeholder={kind === "Windows" ? "8080" : "127.0.0.1:8080"}
       />

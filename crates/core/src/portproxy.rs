@@ -7,7 +7,7 @@ pub struct Rule {
     pub target: SocketAddr,
 }
 
-fn overlaps(a: SocketAddr, b: SocketAddr) -> bool {
+pub fn overlaps(a: SocketAddr, b: SocketAddr) -> bool {
     a.port() == b.port() && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
 }
 
@@ -279,4 +279,13 @@ mod tests {
         assert_eq!(m.listeners, [r.listen]);
         assert!(m.confirmed.is_empty());
     }
+}
+
+#[test]
+fn wildcard_and_separate_addresses() {
+    let a = "127.0.0.1:1234".parse().unwrap();
+    assert!(overlaps(a, "0.0.0.0:1234".parse().unwrap()));
+    assert!(overlaps("0.0.0.0:1234".parse().unwrap(), a));
+    assert!(!overlaps(a, "127.0.0.2:1234".parse().unwrap()));
+    assert!(!overlaps(a, "0.0.0.0:1235".parse().unwrap()));
 }

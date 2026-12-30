@@ -14,3 +14,4 @@ feat/p1-service 的 292ae48 已通过 [SSH-L/R 集成](https://github.com/jaeckz
 feat/p1-service f3f6172 的 [CI](https://github.com/jaeckzeng/portweave/actions/runs/52752309646) 日志确认三次 SCM 数据往返。后续提交补充凭证引用和删除检查。Linux cargo test --workspace --locked 14 项及 MSVC Clippy 通过。下一步为 P1 统一桌面界面、拓扑、管理错误与运行状态，随后 P2–P5。
 feat/p1-service，基线 c606ad0。最新 SSH 管理实现用 git log -1 -- desktop/src/Connections.svelte 定位。Linux cargo test --workspace --locked 14 项、MSVC Clippy、desktop 下 npm run check、npm test 3 项、npm run build、PW_BROWSER=/usr/bin/chromium npm run e2e 2 项通过。浏览器使用模拟 IPC。继续 P1 连接测试、错误分类、规则编辑和服务控制，再推进 P2–P5，未到实机通知阶段。
 feat/p1-service，4c55497 后新增 SSH test/test-result，Linux 15 项通过，MSVC Clippy、Svelte 检查、构建和两项浏览器测试通过。跟踪 Windows test-managed-ssh.ps1。
+feat/p1-service，df780b2 后本地 16 项核心、3 项前端单测、2 项浏览器测试、MSVC Clippy 通过。待复核 Windows CI 密钥枚举、端口重叠及停用规则编辑。

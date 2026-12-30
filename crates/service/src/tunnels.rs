@@ -158,6 +158,27 @@ fn profile(name: &str) -> Result<Profile> {
     Profile::parse(&text)
 }
 
+pub(crate) fn reserves(addr: SocketAddr) -> Result<bool> {
+    for record in entries("Rules")?.values() {
+        let (_, spec) = record.split_once(' ').ok_or("bad rule")?;
+        let rule = Rule::parse(spec)?;
+        if rule.direction == Direction::Local
+            && portweave_core::portproxy::overlaps(addr, rule.listen)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn available(rule: &Rule) -> Result<()> {
+    if rule.direction == Direction::Local {
+        proxy::check_ssh_entry(rule.listen)
+            .map_err(|_| "local listener conflict or unavailable")?;
+    }
+    Ok(())
+}
+
 fn references(key: &str) -> Result<Vec<String>> {
     let mut names = Vec::new();
     for (name, data) in entries("Profiles")? {
@@ -211,6 +232,9 @@ impl Drop for Worker {
     }
 }
 fn attempt(rule: Option<&Rule>, p: &Profile, control: &Control) -> Result<()> {
+    if let Some(r) = rule {
+        available(r)?;
+    }
     let src = client::source().map_err(|_| "client-selection")?;
     let exe = Client::resolve(&src).map_err(|_| "client-unavailable-or-untrusted")?;
     let (_, key) = credential::load(&p.credential).map_err(|_| "credential-decryption")?;
@@ -492,9 +516,7 @@ impl Manager {
                 let mut result = "keys".to_string();
                 for bytes in vault.ids().map_err(|_| "vault enumeration failed")? {
                     let key = format!("{:032x}", u128::from_be_bytes(bytes));
-                    {
-                        let info = credential::info(&key)
-                            .unwrap_or_else(|_| format!("credential {key} ed25519 unavailable"));
+                    if let Some(info) = credential::entry(&vault, bytes) {
                         let alias = aliases.get(&key).map(String::as_str).unwrap_or("-");
                         let refs = references(&key)?;
                         result.push_str(&format!(
@@ -592,26 +614,42 @@ impl Manager {
                 }
                 Ok(out)
             }
-            ["add", name, rest @ ..] => {
+            ["add" | "edit", name, rest @ ..] => {
+                let editing = parts[0] == "edit";
+                if editing {
+                    let current: String = root("Rules")?
+                        .get_value(id(name)?)
+                        .map_err(|_| "missing rule")?;
+                    if !current.starts_with("off ") || self.workers.contains_key(*name) {
+                        return Err("stop rule first");
+                    }
+                }
                 let text = rest.join(" ");
                 let r = Rule::parse(&text)?;
                 let p = profile(&r.profile)?;
                 r.tunnel(&p).arguments().map_err(|_| "invalid endpoints")?;
-                for existing in entries("Rules")?.values() {
+                available(&r)?;
+                for (key, existing) in entries("Rules")? {
+                    if editing && key == *name {
+                        continue;
+                    }
                     let (_, body) = existing.split_once(' ').ok_or("bad rule")?;
                     let other = Rule::parse(body)?;
                     if other.direction == r.direction
-                        && other.listen.port() == r.listen.port()
-                        && (other.listen == r.listen
-                            || other.listen.ip().is_unspecified()
-                            || r.listen.ip().is_unspecified())
+                        && portweave_core::portproxy::overlaps(other.listen, r.listen)
                         && (r.direction == Direction::Local
                             || profile(&other.profile)?.identity() == p.identity())
                     {
                         return Err("listener conflict");
                     }
                 }
-                insert("Rules", name, &format!("off {text}"))?;
+                if editing {
+                    root("Rules")?
+                        .set_value(name, &format!("off {text}"))
+                        .map_err(|_| "save failed")?;
+                } else {
+                    insert("Rules", name, &format!("off {text}"))?;
+                }
                 Ok("saved disabled".into())
             }
             ["start", name] | ["stop", name] => {
@@ -621,6 +659,9 @@ impl Manager {
                 let (_, spec) = text.split_once(' ').ok_or("bad record")?;
                 if on && self.workers.contains_key(*name) {
                     return Ok("already started".into());
+                }
+                if on {
+                    available(&Rule::parse(spec)?)?;
                 }
                 key.set_value(name, &format!("{} {spec}", if on { "on" } else { "off" }))
                     .map_err(|_| "save failed")?;

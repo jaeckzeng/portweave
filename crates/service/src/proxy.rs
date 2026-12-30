@@ -369,6 +369,28 @@ fn open(port: u16) -> R<RegKey> {
         .open_subkey_with_flags(port.to_string(), KEY_READ | KEY_SET_VALUE)
         .map_err(|_| Failure::Read)
 }
+pub(crate) fn check_ssh_entry(addr: SocketAddr) -> R<()> {
+    let port = addr.port();
+    if overlaps(addr, endpoint(port)) {
+        match root()?.open_subkey(port.to_string()) {
+            Ok(key) if value(&key, "Config")?.is_some() => return Err(Failure::Conflict),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Read),
+            _ => (),
+        }
+    }
+    if listeners()?.iter().any(|(bound, _)| overlaps(*bound, addr)) {
+        return Err(Failure::Conflict);
+    }
+    let system = System {
+        key: root()?,
+        port,
+        revision: 0,
+    };
+    if system.mappings()?.iter().any(|m| overlaps(m.listen, addr)) {
+        return Err(Failure::Conflict);
+    }
+    Ok(())
+}
 fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
     let port = r.listen.port();
     let key = open(port)?;
@@ -545,8 +567,8 @@ impl Manager {
             }
             _ => return Err(Failure::Invalid),
         };
-        if !self.workers.contains_key(&port) && self.workers.len() >= 128 {
-            return Err(Failure::Invalid);
+        if enabled && crate::tunnels::reserves(r.listen).map_err(|_| Failure::Read)? {
+            return Err(Failure::Conflict);
         }
         let (key, _) = root()?
             .create_subkey(port.to_string())
@@ -563,7 +585,8 @@ impl Manager {
             };
             let snapshot = sys.read()?;
             if snapshot.mappings.iter().any(|m| Some(*m) != old)
-                || (snapshot.mappings.is_empty() && !snapshot.listeners.is_empty())
+                || (snapshot.mappings.is_empty()
+                    && snapshot.listeners.iter().any(|s| overlaps(*s, r.listen)))
             {
                 return Err(Failure::Conflict);
             }

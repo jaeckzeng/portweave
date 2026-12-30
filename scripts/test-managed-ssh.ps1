@@ -34,6 +34,13 @@ try {
     if ($result -ne 'authenticated') { throw "SSH test failed ($result)" }
     Write-Output 'SSH authentication without forwarding verified'
     Invoke-SSHControl @('add','probe','demo','L',"127.0.0.1:$entry",'127.0.0.1:19876')
+    & $Exe set "$entry" '127.0.0.1:19876' 2>$null
+    if (!$LASTEXITCODE) { throw 'Portproxy claimed disabled SSH listener' }
+    & $Exe ssh add overlap demo L "0.0.0.0:$entry" '127.0.0.1:19876' 2>$null
+    if (!$LASTEXITCODE) { throw 'Wildcard overlap accepted' }
+    Invoke-SSHControl @('add','remote','demo','R',"127.0.0.1:$entry",'127.0.0.1:19876')
+    Invoke-SSHControl @('remove','remote')
+    Invoke-SSHControl @('edit','probe','demo','L',"127.0.0.1:$entry",'127.0.0.1:19876')
     Invoke-SSHControl @('alias',$Reference,'fixture-key')
     if (!((Invoke-SSHControl @('keys')) -match 'alias=fixture-key profiles=demo')) { throw 'Missing credential metadata' }
     if ((Invoke-SSHControl @('profile-impact','demo')) -notmatch 'rules=probe') { throw 'Missing dependency' }

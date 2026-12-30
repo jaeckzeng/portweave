@@ -68,6 +68,7 @@ export function parse(text, now = Date.now()) {
     rows.push({
       id: "ssh/" + name,
       kind: "SSH-" + kind,
+      profile,
       name,
       listen,
       target,

@@ -50,6 +50,7 @@ SSH 配置由 Windows 服务保存。当前支持 OpenSSH 格式的 Ed25519 私�
 | `profiles`、`profile-impact NAME` | 查看连接和依赖规则 |
 | `test NAME`、`test-result TOKEN` | 后台测试一次 SSH 认证，凭返回的临时编号查询结果，不申请转发或运行远程命令 |
 | `add RULE NAME L LISTEN TARGET` | 保存停用的本地转发，LISTEN 和 TARGET 均为 IP:端口，远程转发使用 R |
+| `edit RULE NAME L LISTEN TARGET` | 编辑已停用 SSH 规则，保留规则 ID 和停用状态 |
 | `list`、`start RULE`、`stop RULE` | 查看、启动和停止。非回环监听会向其他设备暴露端口 |
 | `profile-rekey NAME OLD_ID NEW_ID` | 先查看影响范围并停止相关规则，再替换该配置的凭证 |
 | `remove RULE`、`profile-remove NAME`、`key-remove ID` | 依次移除已停规则、无引用连接和无引用凭证 |
