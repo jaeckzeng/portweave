@@ -407,7 +407,7 @@ fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<Stri
     let mut startup = true;
     let mut error = None;
     loop {
-        let before = observe(r, enabled);
+        let mut before = observe(r, enabled);
         if (startup || matches!(before, Ok((_, true)))) && Instant::now() >= next {
             let result = open(port).and_then(|key| {
                 if load(&key, port)? != (r, enabled) {
@@ -418,6 +418,7 @@ fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<Stri
                 }
                 deploy(key, enabled.then_some(r))
             });
+            before = observe(r, enabled);
             error = result.err();
             if error.is_none() {
                 startup = false;
@@ -427,7 +428,7 @@ fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<Stri
                 delay = (delay * 2).min(60);
             }
         }
-        let text = match observe(r, enabled) {
+        let text = match before {
             Ok((line, needs)) => {
                 if !needs && !startup {
                     error = None;
@@ -442,7 +443,19 @@ fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<Stri
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        *state.lock().unwrap()=format!("configured={} enabled={enabled} desired={} {text} target_reachability=unknown sampled={time}",r.target,if enabled{r.target.to_string()}else{"none".into()});
+        let target = r.target;
+        let desired = if enabled {
+            target.to_string()
+        } else {
+            "none".into()
+        };
+        let Ok(mut snapshot) = state.lock() else {
+            break;
+        };
+        *snapshot=format!(
+            "configured={target} enabled={enabled} desired={desired} {text} target_reachability=unknown sampled={time}"
+        );
+        drop(snapshot);
         if !matches!(
             rx.recv_timeout(Duration::from_secs(1)),
             Err(mpsc::RecvTimeoutError::Timeout)

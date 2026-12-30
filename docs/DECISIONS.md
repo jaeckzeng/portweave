@@ -13,3 +13,7 @@
 ## 单规则验证适配器
 
 试验配置保存在 HKLM 下 SYSTEM\CurrentControlSet\Services\PortWeave，沿用 SCM 服务键权限。Desired 为两个十进制端口或 off。Deployment 单值含递增序号、pending 操作或确认的 owned/empty 状态。写前冲刷并再次检查占用，使用系统目录 netsh 固定参数，读取 PortProxy 注册表、IP Helper TCP 表和服务 PID 交叉验证。进程共享及外部并发修改仍有竞态。pending 不自动认领。更换入口须先 off 并确认撤销。正式部署前需独立持久化、权限校验和人工恢复流程。
+
+## P1 多规则原型
+
+管理管道改为本机双向，双方验证权限与服务身份，固定大小帧只解析显式命令。CLI 不直接调用 netsh。新规则独立存储在 HKLM 下 SOFTWARE\\PortWeave\\RulesV1 的端口子键。每条分别维护 Config、Deployment、工作线程、快照和最多 60 秒退避。未决日志不自动认领。set 保存并启用，accepted 仅表示已受理。删除前先 disable 并核对撤销。旧单规则键仅供兼容性测试，暂不混用。

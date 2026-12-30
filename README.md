@@ -19,3 +19,19 @@ Windows 下 `cargo build --locked` 生成 target/debug/portweave.exe。SCM 入�
 ## Portproxy 验证范围
 
 服务启动时支持一条显式启用的 127.0.0.1 到 127.0.0.1 的 TCP 映射。默认无配置，不变更系统。状态命令返回启动结果，尚未实现持续监控。服务停止会保留映射，必须在卸载前显式停用并验证撤销。当前仅在一次性 Windows CI 中启用，详见 [验证记录](docs/LOCAL-TEST.md)。
+
+## 多规则管理（开发中）
+
+在已注册的隔离测试服务上，管理员通过本地管道使用以下命令。入口固定为 127.0.0.1，目标为 IPv4 地址和端口。以独立端口为键。不要与旧版单规则试验键混用。
+
+```powershell
+portweave set 8080 127.0.0.1:8000
+portweave list
+portweave disable 8080
+portweave enable 8080
+portweave disable 8080
+# 等待 list 显示配置一致且不再监听后删除
+portweave remove 8080
+```
+
+accepted 仅表示受理。list 从后台快照读配置、期望、映射、监听、采集时间和目标可达性。未探测的目标返回 unknown。status 中的 forwarding 字段仅对应旧启动试验键。

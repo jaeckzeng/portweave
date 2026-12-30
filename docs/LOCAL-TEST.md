@@ -16,3 +16,7 @@ scripts/test-service.ps1 限一次性 GitHub Windows Runner。临时创建手动
 ## P1 回环集成测试
 
 在 Actions 的 Windows push 任务检查 scripts/test-service.ps1。测试启动 IP Helper，创建两个临时回环端口，在临时 SCM 服务键中写入 Desired。第一次启动部署，重启后核对部署序号由 2 变为 6，两轮均通过 TCP 接收值 42。显式 off 后应为 8 empty。模拟 pending 应拒绝变更。最后独立创建同目标外部映射，预期 error-Conflict，映射与记录不变，清理由测试夹具负责。失败时销毁一次性 Runner，不使用全局 reset。上述结果只覆盖 A01/A02 子场景，不含机器重启、非回环转发或实机验收。
+
+## 多规则回归
+
+Windows push 流程在清除旧测试键后，使用管理员 CLI 创建两条独立回环规则。轮询 list 等待配置一致和监听就绪。重启服务后分别复核，停用第一条后第二条仍应监听，重新启用第一条再依次停用和删除，列表应为空。此测试不证明所有地址族、非管理员拒绝或真实设备网络均已通过。
