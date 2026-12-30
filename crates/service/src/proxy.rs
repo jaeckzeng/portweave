@@ -1,5 +1,6 @@
 //! IPv4 rules with loopback listeners. Only the SCM process calls this adapter.
-use portweave_core::portproxy::*;
+use crate::inventory::{Cache, Inventory};
+use portweave_core::{network::Binding, portproxy::*};
 use std::{
     io,
     net::{Ipv4Addr, SocketAddr},
@@ -324,6 +325,7 @@ use std::{
 };
 const ROOT: &str = r"SOFTWARE\PortWeave\RulesV1";
 struct Worker {
+    wifi: Option<u128>,
     stop: mpsc::Sender<()>,
     thread: thread::JoinHandle<()>,
     state: Arc<Mutex<String>>,
@@ -334,8 +336,8 @@ impl Worker {
         let _ = self.thread.join();
     }
 }
-#[derive(Default)]
 pub struct Manager {
+    inventory: Inventory,
     workers: BTreeMap<u16, Worker>,
 }
 impl Drop for Manager {
@@ -354,7 +356,7 @@ fn root() -> R<RegKey> {
         .map(|x| x.0)
         .map_err(|_| Failure::Journal)
 }
-fn load(key: &RegKey, port: u16) -> R<(Rule, bool)> {
+fn load(key: &RegKey, port: u16) -> R<(Rule, bool, Option<Binding>)> {
     let text = value(key, "Config")?.ok_or(Failure::Invalid)?;
     let (flag, target) = text.split_once(' ').ok_or(Failure::Invalid)?;
     let enabled = match flag {
@@ -362,7 +364,11 @@ fn load(key: &RegKey, port: u16) -> R<(Rule, bool)> {
         "off" => false,
         _ => return Err(Failure::Invalid),
     };
-    Ok((mapping(&format!("{port} {target}"))?, enabled))
+    let (target, binding) = match target.split_once(' ') {
+        Some((target, data)) => (target, Some(data.parse().map_err(|_| Failure::Invalid)?)),
+        None => (target, None),
+    };
+    Ok((mapping(&format!("{port} {target}"))?, enabled, binding))
 }
 fn open(port: u16) -> R<RegKey> {
     root()?
@@ -422,17 +428,42 @@ fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
         needs_repair,
     ))
 }
-fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<String>>) {
+fn monitor(
+    r: Rule,
+    configured: bool,
+    binding: Option<Binding>,
+    cache: Cache,
+    rx: mpsc::Receiver<()>,
+    state: Arc<Mutex<String>>,
+) {
     let port = r.listen.port();
     let mut next = Instant::now();
     let mut delay = 1;
     let mut startup = true;
     let mut error = None;
+    let mut last = None;
+    let network = binding
+        .as_ref()
+        .map_or_else(|| "-".into(), ToString::to_string);
     loop {
+        let eligibility = binding
+            .as_ref()
+            .filter(|_| configured)
+            .map_or(Ok(()), |b| cache.check(b, r.target.ip()));
+        let reason = eligibility
+            .err()
+            .map_or_else(|| "none".into(), |e| format!("{e:?}"));
+        let enabled = configured && eligibility.is_ok();
+        if last != Some(enabled) {
+            startup = true;
+            next = Instant::now();
+            delay = 1;
+            last = Some(enabled);
+        }
         let mut before = observe(r, enabled);
         if (startup || matches!(before, Ok((_, true)))) && Instant::now() >= next {
             let result = open(port).and_then(|key| {
-                if load(&key, port)? != (r, enabled) {
+                if load(&key, port)? != (r, configured, binding.clone()) {
                     return Err(Failure::Conflict);
                 }
                 if journal(&key)?.1.is_some_and(|o| o.listen != r.listen) {
@@ -475,7 +506,7 @@ fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<Stri
             break;
         };
         *snapshot=format!(
-            "configured={target} enabled={enabled} desired={desired} {text} target_reachability=unknown sampled={time}"
+            "configured={target} enabled={configured} binding={network} blocked={reason} desired={desired} {text} target_reachability=unknown sampled={time}"
         );
         drop(snapshot);
         if !matches!(
@@ -488,7 +519,11 @@ fn monitor(r: Rule, enabled: bool, rx: mpsc::Receiver<()>, state: Arc<Mutex<Stri
 }
 impl Manager {
     pub fn start() -> R<Self> {
-        let mut manager = Self::default();
+        let policy = value(&root()?, "WifiPolicy")?.as_deref() == Some("on");
+        let mut manager = Self {
+            workers: BTreeMap::new(),
+            inventory: Inventory::start(policy).map_err(|_| Failure::Read)?,
+        };
         for entry in root()?.enum_keys() {
             let name = entry.map_err(|_| Failure::Read)?;
             let port = name.parse::<u16>().map_err(|_| Failure::Invalid)?;
@@ -499,30 +534,53 @@ impl Manager {
             if value(&key, "Config")?.is_none() {
                 continue;
             }
-            let (r, enabled) = load(&key, port)?;
-            manager.spawn(r, enabled)?;
+            let (r, enabled, binding) = load(&key, port)?;
+            manager.spawn(r, enabled, binding)?;
         }
         Ok(manager)
     }
-    fn spawn(&mut self, r: Rule, enabled: bool) -> R<()> {
+    fn update_demand(&self, policy: bool) {
+        self.inventory.configure(
+            policy,
+            self.workers.values().filter_map(|w| w.wifi).collect(),
+        )
+    }
+    fn spawn(&mut self, r: Rule, enabled: bool, binding: Option<Binding>) -> R<()> {
+        let wifi = binding
+            .as_ref()
+            .filter(|b| enabled && b.wifi)
+            .map(|b| b.guid);
+        let cache = self.inventory.cache.clone();
         let (stop, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new("observed=unknown initializing".into()));
         let output = state.clone();
         let thread = thread::Builder::new()
-            .spawn(move || monitor(r, enabled, rx, output))
+            .spawn(move || monitor(r, enabled, binding, cache, rx, output))
             .map_err(|_| Failure::Read)?;
         self.workers.insert(
             r.listen.port(),
             Worker {
+                wifi,
                 stop,
                 thread,
                 state,
             },
         );
+        self.update_demand(self.inventory.cache.policy());
         Ok(())
     }
     pub fn command(&mut self, request: &str) -> R<String> {
         let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
+        if parts == ["interfaces"] {
+            return Ok(self.inventory.cache.list());
+        }
+        if let ["wifi", mode @ ("on" | "off")] = parts.as_slice() {
+            root()?
+                .set_value("WifiPolicy", mode)
+                .map_err(|_| Failure::Journal)?;
+            self.update_demand(*mode == "on");
+            return Ok("accepted".into());
+        }
         if parts == ["list"] {
             let mut out = String::from("rules");
             for (port, w) in &self.workers {
@@ -543,10 +601,33 @@ impl Manager {
             .ok()
             .filter(|x| *x > 0)
             .ok_or(Failure::Invalid)?;
-        let (r, enabled) = match (*op, rest) {
-            ("set", [target]) => (mapping(&format!("{port} {target}"))?, true),
+        let (r, enabled, binding) = match (*op, rest) {
+            ("set", [target]) => {
+                let old = match root()?.open_subkey(port.to_string()) {
+                    Ok(key) if value(&key, "Config")?.is_some() => load(&key, port)?.2,
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Read),
+                    _ => None,
+                };
+                (mapping(&format!("{port} {target}"))?, true, old)
+            }
+            ("associate", [target, data]) => {
+                let binding: Binding = data.parse().map_err(|_| Failure::Invalid)?;
+                if binding.expected.is_some_and(|p| !p.address.is_ipv4())
+                    || !self.inventory.cache.validate(&binding)
+                {
+                    return Err(Failure::Invalid);
+                }
+                (mapping(&format!("{port} {target}"))?, true, Some(binding))
+            }
+            ("unbind", []) => {
+                let (r, on, _) = load(&open(port)?, port)?;
+                if on {
+                    return Err(Failure::Conflict);
+                }
+                (r, false, None)
+            }
             ("enable" | "disable" | "remove", []) => {
-                let (r, on) = load(&open(port)?, port)?;
+                let (r, on, binding) = load(&open(port)?, port)?;
                 if *op == "remove" {
                     if on || observe(r, false)?.1 {
                         return Err(Failure::Conflict);
@@ -563,7 +644,7 @@ impl Manager {
                         .map_err(|_| Failure::Journal)?;
                     return Ok("removed".into());
                 }
-                (r, *op == "enable")
+                (r, *op == "enable", binding)
             }
             _ => return Err(Failure::Invalid),
         };
@@ -594,12 +675,19 @@ impl Manager {
         if let Some(worker) = self.workers.remove(&port) {
             worker.shutdown()
         }
+        let suffix = binding
+            .as_ref()
+            .map_or_else(String::new, |v| format!(" {v}"));
         key.set_value(
             "Config",
-            &format!("{} {}", if enabled { "on" } else { "off" }, r.target),
+            &format!(
+                "{} {}{suffix}",
+                if enabled { "on" } else { "off" },
+                r.target
+            ),
         )
         .map_err(|_| Failure::Journal)?;
-        self.spawn(r, enabled)?;
+        self.spawn(r, enabled, binding)?;
         Ok("accepted".into())
     }
 }

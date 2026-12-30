@@ -36,6 +36,9 @@ export function parse(text, now = Date.now()) {
       id: "tcp/" + listen,
       name: "",
       kind: "Windows",
+      binding: readBinding(f.binding),
+      blocked:
+        f.blocked && f.blocked !== "none" ? networkReason(f.blocked) : "",
       listen,
       target: f.configured || "—",
       left: "本机",
@@ -92,11 +95,13 @@ export function parse(text, now = Date.now()) {
         ? "异常"
         : !item.enabled
           ? "已停用"
-          : item.ready === "true"
-            ? "监听中"
-            : item.ready === "false"
-              ? "未监听"
-              : "待确认";
+          : item.blocked
+            ? "条件未满足"
+            : item.ready === "true"
+              ? "监听中"
+              : item.ready === "false"
+                ? "未监听"
+                : "待确认";
       return {
         ...item,
         status,
@@ -147,4 +152,69 @@ export function credentials(frame) {
       available: pin.startsWith("SHA256:"),
     };
   });
+}
+
+export const encode = (text) =>
+  Array.from(new TextEncoder().encode(text), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+export function decode(hex) {
+  if (!hex || hex === "-") return "";
+  if (!/^(?:[a-f0-9]{2})+$/i.test(hex)) throw Error("编码错误");
+  return new TextDecoder().decode(
+    Uint8Array.from(hex.match(/../g), (x) => parseInt(x, 16)),
+  );
+}
+export function inventory(text) {
+  const [header, ...lines] = text.split("\n");
+  if (!header.startsWith("interfaces ")) throw Error("无网卡快照");
+  const policy = attrs(header.split(" "));
+  return {
+    wifi: policy.wifi === "true",
+    time: Number(policy.sampled) || 0,
+    items: lines.map((line) => {
+      const [id, ...parts] = line.split(" ");
+      const f = attrs(parts);
+      return {
+        ...f,
+        id,
+        name: decode(f.name),
+        description: decode(f.description),
+        ssid: decode(f.ssid),
+        wifi: f.type === "wifi",
+      };
+    }),
+  };
+}
+export function readBinding(text) {
+  if (!text || text === "-") return null;
+  const [id, type, cidr, mode, ssid] = text.split(",");
+  return {
+    id,
+    wifi: type === "wifi",
+    cidr: cidr === "-" ? "" : cidr,
+    same: mode === "same",
+    ssid: decode(ssid),
+    raw: ssid,
+  };
+}
+export function networkReason(reason) {
+  return (
+    {
+      PolicyDisabled: "Wi-Fi 策略关闭",
+      Missing: "网卡不存在",
+      KindChanged: "网卡类型变化",
+      Disabled: "网卡禁用",
+      Disconnected: "链路断开",
+      WifiDisconnected: "热点未连接",
+      SsidUnknown: "热点信息未知",
+      SsidMismatch: "热点不匹配",
+      AddressMissing: "缺少有效 IP",
+      LocalNetworkMismatch: "本机地址不匹配",
+      SubnetMismatch: "目标不在同一子网",
+      RouteUnknown: "出口未知",
+      WrongRoute: "出口不匹配",
+      ObservationUnavailable: "网卡快照失效",
+    }[reason] || reason
+  );
 }

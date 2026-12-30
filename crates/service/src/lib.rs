@@ -13,4 +13,6 @@ pub mod import;
 #[cfg(windows)]
 pub mod ipc;
 #[cfg(windows)]
+pub mod network;
+#[cfg(windows)]
 pub mod process;

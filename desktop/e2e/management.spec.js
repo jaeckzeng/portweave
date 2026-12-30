@@ -10,6 +10,15 @@ test.beforeEach(async ({ page }) => {
         }
         const text = args.words.join(" ");
         window.sent.push(text);
+        if (text === "wifi on") window.policy = true;
+        if (text === "interfaces")
+          return [
+            "interfaces wifi=" + Boolean(window.policy) + " sampled=1",
+            "a".repeat(32) +
+              " type=ethernet name=4c414e up=true enabled=true connected=true",
+            "b".repeat(32) +
+              " type=wifi name=57494649 up=true enabled=true connected=true",
+          ].join("\n");
         if (text === "snapshot")
           return [
             "rules",
@@ -44,10 +53,12 @@ test("selection survives polling and preview sends the reviewed rule", async ({
 }) => {
   await page.getByText("camera", { exact: true }).click();
   await expect
-    .poll(() => page.evaluate(() => window.sent.length))
+    .poll(() =>
+      page.evaluate(() => window.sent.filter((s) => s === "snapshot").length),
+    )
     .toBeGreaterThan(1);
   await expect(page.locator(".detail")).toContainText("camera");
-  await page.getByRole("button", {name:/新建规则/}).click();
+  await page.getByRole("button", { name: /新建规则/ }).click();
   await page.getByPlaceholder("8080", { exact: true }).fill("8111");
   await page.getByPlaceholder("192.0.2.1:80").fill("192.0.2.9:88");
   await expect(page.locator("dialog[open] .diagram")).toContainText(
@@ -101,5 +112,32 @@ test("credential references, replacement scope, consent and native import bounda
       "ssh profile test ssh.example 22 example " +
         "a".repeat(32) +
         " ssh-ed25519 example",
+    );
+});
+test("Wi-Fi is opt-in and SSID is submitted as UTF-8 bytes", async ({
+  page,
+}) => {
+  const create = page.getByRole("button", { name: /新建规则/ });
+  await create.click();
+  const ui = page.locator("dialog[open]");
+  await expect(ui.getByLabel("关联网卡")).not.toContainText("WIFI");
+  await ui.getByText("取消").click();
+  await page.getByRole("button", { name: "网卡与路由" }).click();
+  await ui.getByText("允许监控").click();
+  await expect(ui.getByText("关闭策略")).toBeVisible();
+  await ui.getByRole("button", { name: "关闭", exact: true }).click();
+  await create.click();
+  await ui.getByLabel("关联网卡").selectOption("b".repeat(32));
+  await ui.getByLabel("指定 SSID").fill("相机 2");
+  await ui.getByPlaceholder("8080", { exact: true }).fill("8200");
+  await ui.getByPlaceholder("192.0.2.1:80").fill("192.0.2.1:22");
+  await ui.getByText("保存并启用").click();
+  await expect
+    .poll(() => page.evaluate(() => window.sent))
+    .toContain(
+      "associate 8200 192.0.2.1:22 " +
+        "b".repeat(32) +
+        ",wifi,-,same," +
+        Buffer.from("相机 2").toString("hex"),
     );
 });

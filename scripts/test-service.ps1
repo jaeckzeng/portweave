@@ -122,6 +122,21 @@ try {
     Restart-Service PortWeave
     Wait-Rule $entry 'true'
     Wait-Rule $other 'true'
+    $inventory = @(Invoke-Rule @('interfaces'))
+    if ($inventory[0] -notmatch '^interfaces wifi=false ') { throw 'Unexpected default Wi-Fi policy' }
+    $loop = @($inventory -match ' type=loopback .*addresses=.*127\.0\.0\.1/')
+    if ($loop.Count -ne 1) { throw 'Loopback inventory unavailable' }
+    $guid = $loop[0].Split(' ')[0]
+    Invoke-Rule @('associate',"$entry","127.0.0.1:$port","$guid,wired,192.0.2.0/24,same,-")
+    Wait-Rule $entry 'false'
+    if (!((Invoke-Rule @('list')) -match 'blocked=LocalNetworkMismatch')) { throw 'Incorrect CIDR reason' }
+    Wait-Rule $other 'true'
+    Restart-Service PortWeave
+    Wait-Rule $entry 'false'
+    Wait-Rule $other 'true'
+    Invoke-Rule @('associate',"$entry","127.0.0.1:$port","$guid,wired,127.0.0.0/8,same,-")
+    Wait-Rule $entry 'true'
+    Write-Output 'Associated rule withdrew and recovered independently'
     Invoke-Rule @('disable',"$entry")
     Wait-Rule $entry 'false'
     Wait-Rule $other 'true'

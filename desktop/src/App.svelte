@@ -1,7 +1,8 @@
 <script>
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { parse, action, endpoint } from "./state.js";
+  import Interfaces from "./Interfaces.svelte";
+  import { parse, action, endpoint, inventory, encode } from "./state.js";
   import logo from "./logo.svg";
   import Connections from "./Connections.svelte";
   import Topology from "./Topology.svelte";
@@ -26,6 +27,17 @@
     name = $state(""),
     profile = $state(""),
     formError = $state("");
+  const emptyNetwork = { wifi: false, time: 0, items: [] };
+  let network = $state(emptyNetwork),
+    adapter = $state(""),
+    cidr = $state(""),
+    ssid = $state(""),
+    same = $state(true),
+    original = $state(null);
+  let options = $derived(
+    network.items.filter((item) => !item.wifi || network.wifi),
+  );
+  let nic = $derived(options.find((item) => item.id === adapter));
   let sortField = $state(""),
     ascending = $state(true);
   const send = (...words) => invoke("manage", { words });
@@ -38,7 +50,17 @@
         (r) =>
           r &&
           (filter === "全部" || filter === r.kind) &&
-          [r.listen, r.target, r.name, r.left, r.right, r.status, r.via]
+          [
+            r.listen,
+            r.target,
+            r.name,
+            r.left,
+            r.right,
+            r.status,
+            r.via,
+            r.blocked,
+            r.nicName,
+          ]
             .join(" ")
             .toLowerCase()
             .includes(term.toLowerCase()),
@@ -55,7 +77,7 @@
     via: kind === "Windows" ? "Portproxy" : kind,
     detail:
       kind === "Windows"
-        ? "TCP · 系统路由"
+        ? nic?.name || "TCP · 系统路由"
         : pr
           ? pr.host + ":" + pr.port
           : "请选择连接",
@@ -65,7 +87,18 @@
     loading = true;
     try {
       const snap = parse(await send("snapshot"));
-      rows = snap.rows;
+      try {
+        network = inventory(await send("interfaces"));
+      } catch {
+        network = emptyNetwork;
+      }
+      rows = snap.rows.map((r) => {
+        if (!r.binding) return r;
+        const nicName =
+          network.items.find((n) => n.id === r.binding.id)?.name ||
+          "网卡不可用";
+        return { ...r, nicName, detail: nicName + " · 系统路由" };
+      });
       profiles = snap.profiles;
       const ids = new Set(rows.map((r) => r.id));
       order = order
@@ -77,6 +110,7 @@
     } catch (e) {
       failure = String(e);
       connected = false;
+      network = emptyNetwork;
       rows = [];
       profiles = [];
       order = [];
@@ -119,6 +153,11 @@
     }
   }
   function edit(row) {
+    original = row?.binding || null;
+    adapter = original?.id || "";
+    cidr = original?.cidr || "";
+    same = original?.same ?? true;
+    ssid = original?.ssid || "";
     editing = !!row;
     kind = row?.kind || "Windows";
     name = row?.name || "";
@@ -144,9 +183,30 @@
       formError = "该入口已存在，请选择已有规则编辑";
       return;
     }
+    if (kind === "Windows" && adapter && !nic) {
+      formError = "该网卡当前不可绑定，请检查网络或 Wi-Fi 策略";
+      return;
+    }
+    const ssidBytes =
+      original && original.id === adapter && original.ssid === ssid
+        ? original.raw
+        : encode(ssid);
+    if (kind === "Windows" && nic?.wifi && ssidBytes.length > 64) {
+      formError = "SSID 不能超过 32 字节";
+      return;
+    }
+    const binding = [
+      adapter,
+      nic?.wifi ? "wifi" : "wired",
+      cidr || "-",
+      same ? "same" : "routed",
+      nic?.wifi && ssidBytes ? ssidBytes : "-",
+    ].join(",");
     const words =
       kind === "Windows"
-        ? ["set", listen, target]
+        ? adapter
+          ? ["associate", listen, target, binding]
+          : ["set", listen, target]
         : [
             "ssh",
             editing ? "edit" : "add",
@@ -181,6 +241,7 @@
       监听中 <b class="danger">{rows.filter((r) => r.error).length}</b> 异常
     </div>
     <div class="spacer"></div>
+    <Interfaces {network} {run} disabled={!connected || pending} />
     <Connections {profiles} {send} {refresh} disabled={!connected || pending} />
     <button
       class="primary"
@@ -307,6 +368,12 @@
         >
           {current.enabled ? "停用" : "启用"}
         </button>
+        {#if !current.enabled && current.binding}<button
+            disabled={pending}
+            onclick={() => run(action(current, "unbind"))}
+          >
+            解除网卡绑定
+          </button>{/if}
         {#if !current.enabled}<button
             disabled={pending}
             class="danger"
@@ -330,6 +397,10 @@
                 : endpoint(current.observed)}
             </b>
           </div>
+          {#if current.binding}<div>网卡 <b>{current.nicName}</b></div>{/if}
+          {#if current.blocked}<div>
+              阻止原因 <b class="danger">{current.blocked}</b>
+            </div>{/if}
           <div>目标可达性 <b>未探测</b></div>
         </div>
       </div>
@@ -392,6 +463,47 @@
         placeholder="192.0.2.1:80"
       />
     </label>
+    {#if kind === "Windows"}
+      <label>
+        关联网卡<select
+          bind:value={adapter}
+          onchange={() => {
+            ssid = "";
+            cidr = "";
+            same = true;
+          }}
+        >
+          {#if !original}<option value="">不绑定 · 普通规则</option>{/if}
+          {#if adapter && !nic}<option disabled value={adapter}>
+              绑定不可用 · {adapter}
+            </option>{/if}
+          {#each options as item}<option value={item.id}>
+              {item.name} · {item.type}
+            </option>{/each}
+        </select>
+      </label>
+      {#if adapter}
+        <label>
+          预期本机 CIDR<input
+            placeholder="可选，如 192.0.2.0/24"
+            bind:value={cidr}
+          />
+        </label>
+        {#if nic?.wifi}<label>
+            指定 SSID<input placeholder="可选，手动输入" bind:value={ssid} />
+          </label>{/if}
+        <label>
+          同一子网<select bind:value={same}>
+            <option value={true}>必须同一子网</option><option value={false}>
+              允许跨网段
+            </option>
+          </select>
+        </label>
+        <small>
+          始终验证系统实际出口。条件失效时撤销转发。解除绑定须先停用规则。
+        </small>
+      {/if}
+    {/if}
     <Topology row={preview} preview />
     {#if formError}<p class="danger">{formError}</p>{/if}
     <div class="actions">

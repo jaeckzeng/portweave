@@ -12,3 +12,6 @@ P1 f3f6172 托管密钥经 SCM 实际 SSH-L 传输、断线重连、客户端切
 P1 c606ad0 的 [双平台及桌面构建](https://github.com/jaeckzeng/portweave/actions/runs/52753322132) 通过。统一列表、预览、SSH 配置及原生私钥导入已编码。新增浏览器模拟两项通过，Windows 原生交互尚待实测。
 P1 新增 SSH 连接测试及无转发参数单测。Windows CI 用独立认证后断开的回环会话验证。
 P1 df780b2 Windows CI 通过独立 SSH 认证、重连和系统与随附客户端数据回环，末尾删除检测因服务自检标记误列为凭证失败。修正枚举并增加停用规则编辑及跨后端冲突保护。
+9eda153 已通过 Windows SCM 测试，含凭证删除检查和跨后端入口保护。P2 纯网络判断和 Windows IP Helper 及被动 WLAN 适配器已编码。
+193d4f2 已通过 Windows 原生接口枚举和回环路由测试。新增关联配置、刷新、启停撤销及 CI 回环 CIDR 错配和恢复场景。
+e8838b0 的 Windows 服务测试验证真实 CIDR 失配撤销、重启和恢复。桌面网卡详情、绑定、策略及阻止原因已接入。
