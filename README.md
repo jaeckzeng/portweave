@@ -5,3 +5,9 @@
 [需求 V1.0.4](PortWeave-Requirements.md) · [架构](docs/ARCHITECTURE.md) · [决策](docs/DECISIONS.md) · [上游审查](docs/UPSTREAM-AUDIT.md) · [进度](docs/PROGRESS.md) · [交接](docs/HANDOFF.md) · [测试矩阵](docs/TEST-MATRIX.md) · [实机任务](docs/LOCAL-TEST.md) · [已知问题](docs/KNOWN-ISSUES.md)
 
 云端负责开发和模拟测试，Windows 独立验收。首次基线之后通过功能分支和 PR 交付。
+
+## 核心开发
+
+安装 rustup 和系统链接器（Windows 使用 MSVC C++ Build Tools 与 Windows SDK）。CI 固定 Rust 1.90.0。Linux 执行 `bash scripts/setup.sh`，Windows PowerShell 执行 `./scripts/setup.ps1`。脚本为当前工具链添加 rustfmt、Clippy，再按 Cargo.lock 构建和测试核心。当前不需要桌面依赖。
+
+提交前执行 `cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings`。CI 覆盖 Linux 和 Windows 核心库，尚不生成安装包。
