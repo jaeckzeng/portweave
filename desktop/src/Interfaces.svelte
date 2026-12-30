@@ -1,5 +1,6 @@
 <script>
   let { network, run, disabled } = $props();
+  let draft = $state({});
   let dialog = $state(),
     status = $state("");
   async function toggle() {
@@ -52,6 +53,28 @@
               : "未连接"}
         </summary>
         <small>{nic.description} · {nic.id}</small>
+        <form
+          onsubmit={async (e) => {
+            e.preventDefault();
+            const priority = draft[nic.id] ?? nic.priority;
+            status = (await run(["priority", nic.id, String(priority)]))
+              ? "已保存网卡优先级"
+              : "优先级更新失败";
+          }}
+        >
+          <label>
+            调度优先级<input
+              type="number"
+              min="0"
+              max="4294967295"
+              required
+              value={draft[nic.id] ?? nic.priority}
+              oninput={(e) => (draft[nic.id] = e.currentTarget.value)}
+            />
+          </label>
+          <button {disabled}>保存优先级</button>
+          <small>数值越小越优先，不改变系统跃点。</small>
+        </form>
         <dl>
           {#each [["地址 / 前缀", nic.addresses], ["网关", nic.gateways], ["DNS", nic.dns], ["MAC", nic.mac], ["DHCP v4", nic.dhcp4 === "true" ? "启用" : "关闭"], ["跃点 v4 / v6", nic.metric4 + " / " + nic.metric6], ["发送 / 接收 bps", nic.tx + " / " + nic.rx]] as field}
             <dt>{field[0]}</dt>

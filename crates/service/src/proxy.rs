@@ -1,6 +1,7 @@
 //! IPv4 rules with loopback listeners. Only the SCM process calls this adapter.
 mod group;
 use crate::inventory::{Cache, Inventory};
+pub(crate) use group::priority;
 use portweave_core::{network::Binding, portproxy::*};
 use std::{
     io,

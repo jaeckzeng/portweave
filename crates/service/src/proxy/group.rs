@@ -47,7 +47,7 @@ impl Probe {
         (state, self.misses.blocked())
     }
 }
-pub(super) fn priority(guid: u128) -> R<u32> {
+pub(crate) fn priority(guid: u128) -> R<u32> {
     let key = root()?;
     let raw = value(&key, &format!("Priority-{guid:032x}"))?;
     raw.map_or(Ok(100), |v| v.parse().map_err(|_| Failure::Invalid))

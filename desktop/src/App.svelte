@@ -1,6 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import Group from "./Group.svelte";
   import Interfaces from "./Interfaces.svelte";
   import { parse, action, endpoint, inventory, encode } from "./state.js";
   import logo from "./logo.svg";
@@ -38,6 +39,7 @@
     network.items.filter((item) => !item.wifi || network.wifi),
   );
   let nic = $derived(options.find((item) => item.id === adapter));
+  let expanded = $state([]);
   let sortField = $state(""),
     ascending = $state(true);
   const send = (...words) => invoke("manage", { words });
@@ -93,6 +95,32 @@
         network = emptyNetwork;
       }
       rows = snap.rows.map((r) => {
+        if (r.group) {
+          const candidates = r.candidates.map((c) => ({
+            ...c,
+            nic:
+              network.items.find((n) => n.id === c.binding.id)?.name ||
+              "网卡不可用",
+            active:
+              c.id === r.chosen &&
+              r.match === "一致" &&
+              r.ready === "true" &&
+              !r.error &&
+              r.observed === c.target,
+          }));
+          const active = candidates.find((c) => c.active);
+          return {
+            ...r,
+            candidates,
+            name: active?.id || "",
+            right: active?.nic || "共享入口",
+            nicName: candidates
+              .map((c) => [c.id, c.nic, c.target].join(" "))
+              .join(" "),
+            via: "互斥组",
+            detail: active?.nic || "未确认生效",
+          };
+        }
         if (!r.binding) return r;
         const nicName =
           network.items.find((n) => n.id === r.binding.id)?.name ||
@@ -241,6 +269,7 @@
       监听中 <b class="danger">{rows.filter((r) => r.error).length}</b> 异常
     </div>
     <div class="spacer"></div>
+    <Group {network} {run} {rows} disabled={!connected || pending} />
     <Interfaces {network} {run} disabled={!connected || pending} />
     <Connections {profiles} {send} {refresh} disabled={!connected || pending} />
     <button
@@ -311,13 +340,40 @@
                     : "配置值"}
                 </small>
               </td>
-              <td>{row.kind}</td><td>{row.match}</td><td>
+              <td>
+                {#if row.group}<button
+                    aria-expanded={expanded.includes(row.id)}
+                    onclick={() =>
+                      (expanded = expanded.includes(row.id)
+                        ? expanded.filter((id) => id !== row.id)
+                        : [...expanded, row.id])}
+                  >
+                    {expanded.includes(row.id) ? "▾" : "▸"} 互斥组
+                  </button>{:else}{row.kind}{/if}
+              </td><td>{row.match}</td><td>
                 <span class={"badge " + row.tone}>● {row.status}</span>
               </td>
               <td>{row.name || "—"}</td><td class={"mini " + row.tone}>
                 {row.kind === "Windows" ? "□ → □" : "□ ⇢ ◇ ⇢ □"}
               </td>
             </tr>
+            {#if row.group && expanded.includes(row.id)}
+              {#each row.candidates as c}
+                <tr>
+                  <td>↳ {c.id}</td><td>{c.target}</td><td>{c.nic}</td><td>
+                    优先级 {c.priority}
+                  </td><td>
+                    {c.reason !== "ok"
+                      ? c.reason
+                      : c.active
+                        ? "已监听"
+                        : row.chosen === c.id
+                          ? "等待确认"
+                          : "待命"}
+                  </td><td colspan="2">{c.reach}</td>
+                </tr>
+              {/each}
+            {/if}
           {/each}
         </tbody>
       </table>
@@ -356,7 +412,32 @@
             : ""}
         </small>
         <div class="spacer"></div>
-        {#if current.kind === "Windows" || !current.enabled}<button
+        {#if current.group}
+          <select
+            aria-label="调度模式"
+            disabled={pending}
+            value={current.group}
+            onchange={(e) =>
+              run([
+                "mode",
+                current.listen.split(":").at(-1),
+                e.currentTarget.value,
+              ])}
+          >
+            <option value="auto">自动优先级</option><option value="hold">
+              保持当前
+            </option>
+            {#each current.candidates as c}<option value={"lock:" + c.id}>
+                锁定 {c.id}
+              </option>{/each}
+          </select>
+          {#if !current.enabled}<Group
+              {network}
+              {run}
+              row={current}
+              disabled={pending}
+            />{/if}
+        {:else if current.kind === "Windows" || !current.enabled}<button
             onclick={() => edit(current)}
           >
             编辑
@@ -401,7 +482,7 @@
           {#if current.blocked}<div>
               阻止原因 <b class="danger">{current.blocked}</b>
             </div>{/if}
-          <div>目标可达性 <b>未探测</b></div>
+          <div>目标可达性 <b>{current.reach || "未探测"}</b></div>
         </div>
       </div>
     </section>
