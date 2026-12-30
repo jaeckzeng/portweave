@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod credential;
+#[cfg(windows)]
 mod proxy;
 #[cfg(windows)]
 mod windows;
@@ -6,11 +8,23 @@ mod windows;
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
+        [cmd, consent, path] if cmd == "key-import" && consent == "--allow-unattended" => {
+            credential::import(std::path::Path::new(path))
+        }
         [cmd] if cmd == "service" => windows::run(),
         [cmd, ..]
             if matches!(
                 cmd.to_str(),
-                Some("vault-check" | "status" | "list" | "set" | "enable" | "disable" | "remove")
+                Some(
+                    "key-info"
+                        | "vault-check"
+                        | "status"
+                        | "list"
+                        | "set"
+                        | "enable"
+                        | "disable"
+                        | "remove"
+                )
             ) =>
         {
             windows::request(&std::env::args().skip(1).collect::<Vec<_>>().join(" "))

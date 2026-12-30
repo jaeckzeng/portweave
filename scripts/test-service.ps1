@@ -12,6 +12,20 @@ try {
         Write-Output $probe
         $expectedProbe = if ($pass -eq 1) { "vault initialized" } else { "vault reopened" }
         if ($LASTEXITCODE -ne 0 -or $probe -ne $expectedProbe) { throw "Vault probe failed" }
+        if ($pass -eq 1) {
+            $capture = cargo test --locked -p portweave --bin portweave encrypted_import -- --ignored --nocapture
+            if ($LASTEXITCODE) { throw 'Encrypted key import failed' }
+            $summary = @($capture -match '^credential [0-9a-f]{32} ed25519 SHA256:')
+            $fingerprint = @($capture -match '^expected SHA256:')
+            if ($summary.Count -ne 1 -or $fingerprint.Count -ne 1 -or ($summary[0].Split(' ')[3] -cne $fingerprint[0].Split(' ')[1])) {
+                throw 'Incorrect imported fingerprint'
+            }
+            $reference = $summary[0].Split(' ')[1]
+        } else {
+            $restored = & $exe key-info $reference
+            if ($LASTEXITCODE -ne 0 -or $restored -cne $summary[0]) { throw 'Credential missing after restart' }
+            Write-Output 'Encrypted credential recovered and fingerprint matched after service restart'
+        }
         foreach ($query in 1..2) {
             Start-Sleep -Milliseconds 200
             $reply = & $exe status

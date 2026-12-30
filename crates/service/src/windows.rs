@@ -85,6 +85,10 @@ fn service_main(_: Vec<OsString>) {
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
             tick(&mut pipe, &mut session, |req| {
+                if let Some(id) = req.strip_prefix("key-info ") {
+                    return crate::credential::info(id)
+                        .unwrap_or_else(|_| "error credential unavailable".into());
+                }
                 if req == "vault-check" {
                     return check_vault().map(str::to_owned).unwrap_or_else(|e| {
                         format!("error vault {:?} {:?}", e.kind(), e.raw_os_error())
@@ -184,12 +188,17 @@ fn tick(
                 if available < REQUEST as u32 {
                     return Ok(());
                 }
-                let mut req = [0; REQUEST];
-                if pipe.read_exact(&mut req).is_ok() {
-                    let text = std::str::from_utf8(&req)
-                        .unwrap_or("")
-                        .trim_end_matches(char::from(0));
-                    let answer = reply(text);
+                let mut req = zeroize::Zeroizing::new([0u8; REQUEST]);
+                if pipe.read_exact(req.as_mut()).is_ok() {
+                    let answer = if let Some(data) = req.strip_prefix(crate::credential::IMPORT) {
+                        crate::credential::store(data)
+                            .unwrap_or_else(|_| "error credential storage failed".into())
+                    } else {
+                        let text = std::str::from_utf8(req.as_ref())
+                            .unwrap_or("")
+                            .trim_end_matches(char::from(0));
+                        reply(text)
+                    };
                     let answer = if answer.len() > FRAME {
                         "error frame-limit"
                     } else {
@@ -213,9 +222,15 @@ fn tick(
 }
 
 pub fn request(command: &str) -> Result<()> {
+    if !command.is_ascii() {
+        return Err("invalid command".into());
+    }
+    exchange(command.as_bytes())
+}
+pub fn exchange(command: &[u8]) -> Result<()> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
     let service = manager.open_service(NAME, ServiceAccess::QUERY_STATUS)?;
-    if command.len() >= REQUEST || !command.is_ascii() {
+    if command.len() >= REQUEST {
         return Err("invalid request".into());
     }
     let start = Instant::now();
@@ -245,9 +260,9 @@ pub fn request(command: &str) -> Result<()> {
     if state.current_state != ServiceState::Running || state.process_id != Some(pid) {
         return Err("unexpected pipe server".into());
     }
-    let mut req = [0; REQUEST];
-    req[..command.len()].copy_from_slice(command.as_bytes());
-    file.write_all(&req)?;
+    let mut req = zeroize::Zeroizing::new([0u8; REQUEST]);
+    req[..command.len()].copy_from_slice(command);
+    file.write_all(req.as_ref())?;
     let mut bytes = vec![0; FRAME];
     file.read_exact(&mut bytes)?;
     let line = std::str::from_utf8(&bytes)?.trim_end_matches(char::from(0));
