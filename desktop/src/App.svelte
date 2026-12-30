@@ -1,6 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import Service from "./Service.svelte";
   import Mcp from "./Mcp.svelte";
   import Group from "./Group.svelte";
   import Interfaces from "./Interfaces.svelte";
@@ -257,6 +258,7 @@
     转发管理
   </span>
   <div class="spacer"></div>
+  <Service {send} {refresh} />
   <Mcp {rows} {network} {send} disabled={!connected || pending} />
   <span class={["signal", { online: connected }]}>
     ●　{connected ? "服务在线" : "服务未连接"}

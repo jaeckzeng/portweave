@@ -19,6 +19,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, consent, path] if cmd == "key-import" && consent == "--allow-unattended" => {
             credential::import(std::path::Path::new(path))
         }
+        [cmd, op] if cmd == "service" => {
+            println!(
+                "{}",
+                portweave::ipc::maintenance(op.to_str().ok_or("invalid action")?)?
+            );
+            Ok(())
+        }
         [cmd] if cmd == "routes-service" => windows::run_routes(),
         [cmd] if cmd == "service" => windows::run(),
         [cmd, ..]

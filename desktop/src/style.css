@@ -400,3 +400,20 @@ form .topheading {
     padding-inline: 10px;
   }
 }
+
+header > button {
+  background: #1d4053;
+  color: white;
+  border-color: #406071;
+}
+@media (max-width: 1080px) {
+  .headline {
+    gap: 6px;
+  }
+  .headline button {
+    padding-inline: 9px;
+  }
+  .stats {
+    gap: 5px;
+  }
+}

@@ -66,6 +66,13 @@ fn routes_main(_: Vec<OsString>) {
                     .unwrap_or_else(|e| format!("error {e:?}"))
             })?;
         }
+        let mut pending = report(ServiceState::StopPending, 0);
+        pending.wait_hint = Duration::from_secs(60);
+        pending.checkpoint = 1;
+        handle.set_service_status(pending)?;
+        manager
+            .withdraw(false)
+            .map_err(|_| "route withdrawal incomplete")?;
         Ok(())
     };
     let code = if serve().is_ok() { 0 } else { 31 };

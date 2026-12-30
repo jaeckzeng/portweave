@@ -592,6 +592,44 @@ impl Manager {
         self.update_demand(self.inventory.cache.policy());
         Ok(())
     }
+    pub fn withdraw(&mut self, retire: bool) -> R<()> {
+        for w in self.workers.values() {
+            let _ = w.stop.send(());
+        }
+        for w in std::mem::take(&mut self.workers).into_values() {
+            w.shutdown()
+        }
+        self.update_demand(false);
+        let mut result = Ok(());
+        for entry in root()?.enum_keys() {
+            let port = entry
+                .map_err(|_| Failure::Read)?
+                .parse::<u16>()
+                .map_err(|_| Failure::Invalid)?;
+            let attempt = (|| {
+                let key = open(port)?;
+                if let Some(text) = value(&key, "Config")? {
+                    if retire {
+                        let (_, spec) = text.split_once(' ').ok_or(Failure::Invalid)?;
+                        key.set_value("Config", &format!("off {spec}"))
+                            .map_err(|_| Failure::Journal)?;
+                    }
+                    if journal(&key)?.1.is_some_and(|r| r.listen != endpoint(port)) {
+                        return Err(Failure::Uncertain);
+                    }
+                    deploy(key, None)?;
+                    if journal(&open(port)?)?.1.is_some() {
+                        return Err(Failure::Uncertain);
+                    }
+                }
+                Ok(())
+            })();
+            if attempt.is_err() {
+                result = attempt
+            }
+        }
+        result
+    }
     pub fn command(&mut self, request: &str) -> R<String> {
         let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
         if let ["priority", guid, number] = parts.as_slice() {
@@ -608,22 +646,7 @@ impl Manager {
             return Ok("saved".into());
         }
         if parts == ["retire"] {
-            let ports = self.workers.keys().copied().collect::<Vec<_>>();
-            for port in ports {
-                let key = open(port)?;
-                let text = value(&key, "Config")?.ok_or(Failure::Invalid)?;
-                let (_, spec) = text.split_once(' ').ok_or(Failure::Invalid)?;
-                if let Some(worker) = self.workers.remove(&port) {
-                    worker.shutdown()
-                }
-                key.set_value("Config", &format!("off {spec}"))
-                    .map_err(|_| Failure::Journal)?;
-                deploy(key, None)?;
-                if journal(&open(port)?)?.1.is_some() {
-                    return Err(Failure::Uncertain);
-                }
-            }
-            self.update_demand(false);
+            self.withdraw(true)?;
             return Ok("retired".into());
         }
         if parts == ["interfaces"] {

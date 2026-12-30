@@ -77,3 +77,67 @@ fn exchange_with(
     }
     Ok(line.to_string())
 }
+
+/// Local SCM operations are deliberately separate from both network transports.
+pub fn maintenance(action: &str) -> Result<String, Box<dyn std::error::Error>> {
+    if !matches!(action, "status" | "start" | "stop" | "restart") {
+        return Err("unsupported service action".into());
+    }
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let mut access = ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG;
+    if matches!(action, "stop" | "restart") {
+        access |= ServiceAccess::STOP;
+    }
+    if matches!(action, "start" | "restart") {
+        access |= ServiceAccess::START;
+    }
+    let main = manager.open_service(NAME, access)?;
+    let routes = manager.open_service(ROUTES, access)?;
+    for (service, suffix) in [(&main, " service"), (&routes, " routes-service")] {
+        let config = service.query_config()?;
+        let raw = config.executable_path.to_string_lossy().to_lowercase();
+        if action != "status" && !raw.ends_with(&format!("portweave.exe\"{suffix}")) {
+            return Err("unexpected service path".into());
+        }
+    }
+    let wait = |svc: &windows_service::service::Service,
+                wanted: ServiceState|
+     -> Result<(), Box<dyn std::error::Error>> {
+        let at = Instant::now();
+        while svc.query_status()?.current_state != wanted {
+            if at.elapsed() > Duration::from_secs(60) {
+                return Err("service timeout".into());
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(())
+    };
+    if matches!(action, "stop" | "restart") {
+        for service in [&main, &routes] {
+            if service.query_status()?.current_state == ServiceState::Running {
+                service.stop()?;
+            }
+            wait(service, ServiceState::Stopped)?;
+        }
+    }
+    if matches!(action, "start" | "restart") {
+        for service in [&routes, &main] {
+            if service.query_status()?.current_state == ServiceState::Stopped {
+                service.start::<&str>(&[])?;
+            }
+            wait(service, ServiceState::Running)?;
+        }
+    }
+    let mut lines = Vec::new();
+    for svc in [&main, &routes] {
+        let info = svc.query_config()?;
+        lines.push(format!(
+            "{:?} · {:?} · {}\n{}",
+            svc.query_status()?.current_state,
+            info.start_type,
+            info.account_name.unwrap_or_default().to_string_lossy(),
+            info.executable_path.display()
+        ));
+    }
+    Ok(lines.join("\n"))
+}

@@ -21,6 +21,9 @@ function Assert-Listening {
 & $exe set "$entry" '192.0.2.1:80'
 if ($LASTEXITCODE){throw 'Isolated Portproxy control failed'}
 Assert-Listening
+& $exe service restart
+if ($LASTEXITCODE) {throw 'SCM restart failed'}
+Assert-Listening
 & $setup -Action Repair
 Assert-Listening
 if ((& $exe vault-check) -ne 'vault reopened') { throw 'Virtual account decryption failed' }

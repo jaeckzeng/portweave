@@ -47,12 +47,24 @@ jobs:
       - run: npm run build
       - run: npx playwright install chromium --only-shell
       - run: npm run e2e
-      - run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml
+      - uses: actions/cache@v4
+        with:
+          path: desktop/src-tauri/target
+          key: windows-desktop-release-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}-${{ github.event_name }}
+      - run: cargo +stable build --release --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
       - if: github.event_name == 'push'
         working-directory: .
         run: |
-          cargo +stable build --locked -p portweave
+          cargo +stable build --release --locked -p portweave
           if ($LASTEXITCODE) { throw 'Service build failed' }
           $stage = Join-Path $env:RUNNER_TEMP 'PortWeave'
-          ./scripts/package.ps1 -Stage $stage -Profile debug
+          ./scripts/package.ps1 -Stage $stage -Profile release
           ./scripts/test-install.ps1 -Stage $stage
+
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PortWeave-Windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/PortWeave
+          if-no-files-found: error
+          retention-days: 30
