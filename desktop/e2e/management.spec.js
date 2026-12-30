@@ -24,6 +24,12 @@ test.beforeEach(async ({ page }) => {
             "rules",
             "127.0.0.1:8080 configured=192.0.2.3:80 enabled=true desired=192.0.2.3:80 observed=192.0.2.3:80 config_state=Match listener_ready=true revision=2 error=None sampled=" +
               Math.floor(Date.now() / 1000),
+            "127.0.0.1:8554 configured=192.0.2.3:22 enabled=true group=auto candidates=usb;192.0.2.3:22;" +
+              "a".repeat(32) +
+              ",wired,-,same,-;off;10;ok;not_checked|backup;192.0.2.4:22;" +
+              "b".repeat(32) +
+              ",wifi,-,same,-;off;20;PolicyDisabled;not_checked selected=usb blocked=none desired=192.0.2.3:22 observed=192.0.2.3:22 config_state=Match listener_ready=true revision=1 error=None sampled=" +
+              Math.floor(Date.now() / 1000),
             "ssh",
             "camera on lab R 127.0.0.1:9090 192.0.2.1:8080 client=system signed=true listener_ready=unknown",
             "profiles",
@@ -140,4 +146,41 @@ test("Wi-Fi is opt-in and SSID is submitted as UTF-8 bytes", async ({
         ",wifi,-,same," +
         Buffer.from("相机 2").toString("hex"),
     );
+});
+test("group inline candidate status, mode changes and editing preview", async ({
+  page,
+}) => {
+  await page
+    .locator("tbody")
+    .getByRole("button", { name: /互斥组/ })
+    .click();
+  await expect(page.locator("tbody")).toContainText("Wi-Fi 策略关闭");
+  await expect(page.locator(".detail .diagram.green")).toHaveCount(1);
+  await page
+    .locator(".detail")
+    .getByLabel("调度模式")
+    .selectOption("lock:backup");
+  await expect
+    .poll(() => page.evaluate(() => window.sent))
+    .toContain("mode 8554 lock:backup");
+  await page.getByRole("button", { name: "新建互斥组" }).click();
+  const ui = page.locator("dialog[open]");
+  await ui.getByLabel("共享回环端口").fill("9123");
+  for (let i = 0; i < 2; i++) {
+    const item = ui.locator("fieldset").nth(i);
+    await item.getByLabel("目标 IP:端口").fill("192.0.2." + (i + 3) + ":80");
+    await item.getByLabel("指定网卡").selectOption("a".repeat(32));
+    await expect(item.getByRole("checkbox", { name: /TCP/ })).not.toBeChecked();
+  }
+  await expect(ui).toContainText("127.0.0.1:9123");
+  await ui.getByText("保存为停用组").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.sent.some(
+          (s) => s.startsWith("group 9123 auto path1;") && s.endsWith(";off"),
+        ),
+      ),
+    )
+    .toBe(true);
 });

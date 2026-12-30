@@ -18,3 +18,5 @@ feat/p1-service，df780b2 后本地 16 项核心、3 项前端单测、2 项浏�
 feat/p2-network 从 9eda153 分支开发。cargo test --workspace --locked 19 项 Linux 通过，Windows 目标 Clippy 通过。下一步接入每秒缓存、绑定和撤销、GUI 与 CLI。
 feat/p2-network PR #3，Linux 20 项及 Windows MSVC Clippy 通过。跟踪 test-service.ps1 关联规则测试。下一步接入桌面网卡管理、调度。
 feat/p2-network 基线 e8838b0。桌面 npm run check 和构建、3 项单测及模拟 IPC 的 Chromium 3 项通过，包括禁止策略下隐藏 Wi-Fi 选项与中文 SSID 字节。后续 P3 互斥及防抖，保留 P2 真实无线网卡验证。
+feat/p3-scheduling 基于 b09357c。Linux 25 项通过，MSVC Clippy 通过。下一步复核 Windows 组测试、增加桌面组管理和候选拓扑。
+feat/p3-scheduling PR #4。360cfbc [Windows 服务测试](https://github.com/jaeckzeng/portweave/actions/runs/52822426858) 通过。桌面 npm run build、3 单测和 4 项 Chromium 模拟 IPC 通过。跟进 P4 授权、只读 MCP 和 P5 安装恢复。

@@ -37,10 +37,26 @@ export function parse(text, now = Date.now()) {
       name: "",
       kind: "Windows",
       binding: readBinding(f.binding),
+      group: f.group,
+      chosen: f.selected,
+      reach: stale ? "已过期" : reachability(f.target_reachability),
+      candidates: f.candidates?.split("|").map((text) => {
+        const [id, target, binding, probe, priority, reason, health] =
+          text.split(";");
+        return {
+          id,
+          target,
+          binding: readBinding(binding),
+          probe: probe === "tcp",
+          priority,
+          reason: stale ? "已过期" : networkReason(reason),
+          reach: stale ? "已过期" : reachability(health),
+        };
+      }),
       blocked:
         f.blocked && f.blocked !== "none" ? networkReason(f.blocked) : "",
       listen,
-      target: f.configured || "—",
+      target: f.configured === "none" ? "无活动候选" : f.configured || "—",
       left: "本机",
       right: "本机出口",
       enabled: f.enabled === "true",
@@ -201,6 +217,8 @@ export function readBinding(text) {
 export function networkReason(reason) {
   return (
     {
+      NoCandidate: "无可用候选",
+      ProbeFailed: "探测连续失败",
       PolicyDisabled: "Wi-Fi 策略关闭",
       Missing: "网卡不存在",
       KindChanged: "网卡类型变化",
@@ -216,5 +234,18 @@ export function networkReason(reason) {
       WrongRoute: "出口不匹配",
       ObservationUnavailable: "网卡快照失效",
     }[reason] || reason
+  );
+}
+
+export function reachability(value) {
+  return (
+    {
+      reachable: "可达",
+      unreachable: "连接失败",
+      timeout: "超时",
+      not_checked: "未探测",
+      stale: "已过期",
+      unknown: "未知",
+    }[value] || "未探测"
   );
 }
