@@ -22,6 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(
                     "ssh"
                         | "key-info"
+                        | "snapshot"
                         | "vault-check"
                         | "status"
                         | "list"

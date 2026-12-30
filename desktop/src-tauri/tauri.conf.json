@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PortWeave",
+  "version": "0.1.0",
+  "identifier": "dev.portweave.desktop",
+  "build": {"frontendDist":"../dist","devUrl":"http://localhost:5173","beforeDevCommand":"npm run dev","beforeBuildCommand":"npm run build"},
+  "app": {
+    "windows":[{"title":"PortWeave","width":1280,"height":830,"minWidth":980,"minHeight":660}],
+    "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'none'"}
+  },
+  "bundle":{"active":false}
+}

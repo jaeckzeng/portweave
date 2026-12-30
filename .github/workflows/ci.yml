@@ -27,3 +27,22 @@ jobs:
       - if: runner.os == 'Windows' && github.event_name == 'push'
         timeout-minutes: 4
         run: ./scripts/test-service.ps1
+  desktop:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml

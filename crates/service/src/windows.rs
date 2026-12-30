@@ -1,11 +1,8 @@
 use std::{
     ffi::OsString,
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, Read, Write},
-    os::windows::{
-        fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle},
-    },
+    os::windows::io::{AsRawHandle, FromRawHandle},
     ptr::null_mut,
     sync::mpsc,
     time::{Duration, Instant},
@@ -15,7 +12,6 @@ use windows_service::{
     service::*,
     service_control_handler::{self, ServiceControlHandlerResult as Reply},
     service_dispatcher,
-    service_manager::{ServiceManager, ServiceManagerAccess},
 };
 use windows_sys::{
     core::w,
@@ -30,10 +26,7 @@ use windows_sys::{
     },
 };
 
-const NAME: &str = "PortWeave";
-const PIPE: &str = r"\\.\pipe\PortWeave.Control.v2";
-const FRAME: usize = 65536;
-const REQUEST: usize = 4096;
+use portweave::ipc::{FRAME, NAME, PIPE, REQUEST};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 define_windows_service!(dispatch, service_main);
 
@@ -86,6 +79,19 @@ fn service_main(_: Vec<OsString>) {
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
             tick(&mut pipe, &mut session, |req| {
+                if req == "snapshot" {
+                    let Ok(proxy) = manager.as_mut() else {
+                        return "error proxy unavailable".into();
+                    };
+                    return match (
+                        proxy.command("list"),
+                        ssh.command("list"),
+                        ssh.command("profiles"),
+                    ) {
+                        (Ok(a), Ok(b), Ok(c)) => format!("{a}\n{b}\n{c}"),
+                        _ => "error snapshot unavailable".into(),
+                    };
+                }
                 if let Some(command) = req.strip_prefix("ssh ") {
                     return ssh
                         .command(command)
@@ -234,50 +240,7 @@ pub fn request(command: &str) -> Result<()> {
     exchange(command.as_bytes())
 }
 pub fn exchange(command: &[u8]) -> Result<()> {
-    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
-    let service = manager.open_service(NAME, ServiceAccess::QUERY_STATUS)?;
-    if command.len() >= REQUEST {
-        return Err("invalid request".into());
-    }
-    let start = Instant::now();
-    let mut file = loop {
-        match OpenOptions::new()
-            .write(true)
-            .read(true)
-            .custom_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
-            .open(PIPE)
-        {
-            Ok(f) => break f,
-            Err(e)
-                if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
-                    && start.elapsed() < Duration::from_secs(4) =>
-            {
-                std::thread::sleep(Duration::from_millis(25))
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
-    let mut pid = 0;
-    // SAFETY: file and output storage remain live during the call.
-    if unsafe { GetNamedPipeServerProcessId(file.as_raw_handle(), &mut pid) } == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    let state = service.query_status()?;
-    if state.current_state != ServiceState::Running || state.process_id != Some(pid) {
-        return Err("unexpected pipe server".into());
-    }
-    let mut req = zeroize::Zeroizing::new([0u8; REQUEST]);
-    req[..command.len()].copy_from_slice(command);
-    file.write_all(req.as_ref())?;
-    let mut bytes = vec![0; FRAME];
-    file.read_exact(&mut bytes)?;
-    let line = std::str::from_utf8(&bytes)?.trim_end_matches(char::from(0));
-    if line.chars().any(|c| c.is_control() && c != '\n') {
-        return Err("invalid response".into());
-    }
-    if line.starts_with("error ") {
-        return Err(line.to_owned().into());
-    }
+    let line = portweave::ipc::exchange(command)?;
     println!("{line}");
     Ok(())
 }

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "portweave-desktop"
+edition = "2021"
+version = "0.1.0"
+publish = false
+rust-version = "1.90"
+
+[build-dependencies]
+tauri-build = { version="2", features=[] }
+
+[dependencies]
+tauri = { version="2", features=[] }
+portweave = {path="../../crates/service"}
