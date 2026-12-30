@@ -3,3 +3,7 @@ name = "portweave-core"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[dependencies]
+signature = "2.2"
+ssh-key = { version="0.6.7", features=["ed25519","p256","p384","p521","rsa"] }

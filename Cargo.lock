@@ -557,6 +557,10 @@ dependencies = [
 [[package]]
 name = "portweave-core"
 version = "0.1.0"
+dependencies = [
+ "signature",
+ "ssh-key",
+]
 
 [[package]]
 name = "ppv-lite86"
@@ -783,6 +787,7 @@ checksum = "3b86f5297f0f04d08cabaa0f6bff7cb6aec4d9c3b49d87990d63da9d9156a8c3"
 dependencies = [
  "bcrypt-pbkdf",
  "ed25519-dalek",
+ "num-bigint-dig",
  "p256",
  "p384",
  "p521",
