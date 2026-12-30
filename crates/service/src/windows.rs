@@ -85,6 +85,11 @@ fn service_main(_: Vec<OsString>) {
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
             tick(&mut pipe, &mut session, |req| {
+                if req == "vault-check" {
+                    return check_vault().map(str::to_owned).unwrap_or_else(|e| {
+                        format!("error vault {:?} {:?}", e.kind(), e.raw_os_error())
+                    });
+                }
                 if req == "status" {
                     return line.clone();
                 }
@@ -254,4 +259,35 @@ pub fn request(command: &str) -> Result<()> {
     }
     println!("{line}");
     Ok(())
+}
+
+// The probe only handles a fixed public marker. No caller-provided path or secret.
+fn check_vault() -> io::Result<&'static str> {
+    use portweave::vault::Vault;
+    use winreg::{enums::*, RegKey};
+    use zeroize::Zeroizing;
+    const MARKER: &[u8] = b"PortWeave/v1/service-profile-check";
+    let vault = Vault::service()?;
+    let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(r"SOFTWARE\PortWeave")?;
+    let (id, report) = match key.get_value::<String, _>("ProfileCheckV1") {
+        Ok(id) => (
+            u128::from_str_radix(&id, 16)
+                .map_err(|_| io::ErrorKind::InvalidData)?
+                .to_be_bytes(),
+            "vault reopened",
+        ),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let id = vault.store(Zeroizing::new(MARKER.to_vec()))?;
+            key.set_value(
+                "ProfileCheckV1",
+                &format!("{:032x}", u128::from_be_bytes(id)),
+            )?;
+            (id, "vault initialized")
+        }
+        Err(e) => return Err(e),
+    };
+    if vault.load(&id)?.as_slice() != MARKER {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(report)
 }

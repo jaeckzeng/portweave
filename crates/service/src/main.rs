@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, ..]
             if matches!(
                 cmd.to_str(),
-                Some("status" | "list" | "set" | "enable" | "disable" | "remove")
+                Some("vault-check" | "status" | "list" | "set" | "enable" | "disable" | "remove")
             ) =>
         {
             windows::request(&std::env::args().skip(1).collect::<Vec<_>>().join(" "))

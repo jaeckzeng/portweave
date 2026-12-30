@@ -8,6 +8,10 @@ $svc = New-Service -Name PortWeave -BinaryPathName ('"' + $exe + '" service') -S
 try {
     foreach ($pass in 1..2) {
         Start-Service -InputObject $svc
+        $probe = & $exe vault-check
+        Write-Output $probe
+        $expectedProbe = if ($pass -eq 1) { "vault initialized" } else { "vault reopened" }
+        if ($LASTEXITCODE -ne 0 -or $probe -ne $expectedProbe) { throw "Vault probe failed" }
         foreach ($query in 1..2) {
             Start-Sleep -Milliseconds 200
             $reply = & $exe status
