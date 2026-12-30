@@ -16,3 +16,4 @@ feat/p1-service，基线 c606ad0。最新 SSH 管理实现用 git log -1 -- desk
 feat/p1-service，4c55497 后新增 SSH test/test-result，Linux 15 项通过，MSVC Clippy、Svelte 检查、构建和两项浏览器测试通过。跟踪 Windows test-managed-ssh.ps1。
 feat/p1-service，df780b2 后本地 16 项核心、3 项前端单测、2 项浏览器测试、MSVC Clippy 通过。待复核 Windows CI 密钥枚举、端口重叠及停用规则编辑。
 feat/p2-network 从 9eda153 分支开发。cargo test --workspace --locked 19 项 Linux 通过，Windows 目标 Clippy 通过。下一步接入每秒缓存、绑定和撤销、GUI 与 CLI。
+feat/p2-network PR #3，Linux 20 项及 Windows MSVC Clippy 通过。跟踪 test-service.ps1 关联规则测试。下一步接入桌面网卡管理、调度。

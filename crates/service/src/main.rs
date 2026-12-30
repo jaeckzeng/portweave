@@ -3,6 +3,8 @@ mod client;
 #[cfg(windows)]
 mod credential;
 #[cfg(windows)]
+mod inventory;
+#[cfg(windows)]
 mod proxy;
 #[cfg(windows)]
 mod tunnels;
@@ -23,6 +25,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "ssh"
                         | "key-info"
                         | "snapshot"
+                        | "associate"
+                        | "unbind"
+                        | "wifi"
+                        | "interfaces"
                         | "vault-check"
                         | "status"
                         | "list"

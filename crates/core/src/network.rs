@@ -36,7 +36,7 @@ impl std::fmt::Display for Prefix {
         write!(f, "{}/{}", self.address, self.length)
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub guid: u128,
     pub wifi: bool,
@@ -221,5 +221,105 @@ mod tests {
             b.check(true, Some(&nic), target, Some(7)),
             Err(LocalNetworkMismatch)
         );
+    }
+}
+
+pub fn hex(data: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(data.len() * 2);
+    for byte in data {
+        write!(text, "{byte:02x}").unwrap()
+    }
+    text
+}
+impl FromStr for Binding {
+    type Err = &'static str;
+    fn from_str(data: &str) -> Result<Self, Self::Err> {
+        let fields = data.split(',').collect::<Vec<_>>();
+        let [id, kind, expected, same, ssid] = fields.as_slice() else {
+            return Err("invalid binding");
+        };
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid GUID");
+        }
+        let guid = u128::from_str_radix(id, 16).map_err(|_| "invalid GUID")?;
+        if guid == 0 {
+            return Err("empty GUID");
+        }
+        let wifi = match *kind {
+            "wifi" => true,
+            "wired" => false,
+            _ => return Err("unknown adapter type"),
+        };
+        let expected = if *expected == "-" {
+            None
+        } else {
+            Some(expected.parse()?)
+        };
+        let same_subnet = match *same {
+            "same" => true,
+            "routed" => false,
+            _ => return Err("invalid subnet policy"),
+        };
+        let ssid = if *ssid == "-" {
+            None
+        } else {
+            if !wifi
+                || ssid.is_empty()
+                || ssid.len() > 64
+                || !ssid.len().is_multiple_of(2)
+                || !ssid.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err("invalid SSID");
+            }
+            Some(
+                (0..ssid.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&ssid[i..i + 2], 16).unwrap())
+                    .collect(),
+            )
+        };
+        Ok(Self {
+            guid,
+            wifi,
+            expected,
+            same_subnet,
+            ssid,
+        })
+    }
+}
+impl std::fmt::Display for Binding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:032x},{},{},{},{}",
+            self.guid,
+            if self.wifi { "wifi" } else { "wired" },
+            self.expected.map_or_else(|| "-".into(), |p| p.to_string()),
+            if self.same_subnet { "same" } else { "routed" },
+            self.ssid.as_deref().map_or_else(|| "-".into(), hex)
+        )
+    }
+}
+#[test]
+fn binding_round_trip() {
+    let base = "00000000000000000000000000000007";
+    for valid in [
+        "wired,-,same,-",
+        "wifi,192.0.2.0/24,routed,610062ff",
+        "wifi,-,same,-",
+    ] {
+        let text = format!("{base},{valid}");
+        assert_eq!(text.parse::<Binding>().unwrap().to_string(), text)
+    }
+    for invalid in [
+        "wired,-,same,01",
+        "wifi,-,bad,-",
+        "wifi,-,same,1",
+        "wifi,-,same,表",
+        "wifi,-,same,",
+        "wifi,-,same,-,extra",
+    ] {
+        assert!(format!("{base},{invalid}").parse::<Binding>().is_err())
     }
 }

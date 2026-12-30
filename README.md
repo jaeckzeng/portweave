@@ -60,3 +60,9 @@ SSH 状态中的 signed 仅表示已完成签名。SSH-L 另查进程实际监�
 ## Windows 桌面开发
 
 在 desktop 目录用 Node 24 执行 `npm ci --ignore-scripts`、`npm run check`、`npm test`、`npm run build`。用 `npx playwright install chromium --only-shell` 和 `npm run e2e` 运行模拟服务的浏览器回归。Windows 安装 MSVC、WebView2 和 Rust 后运行 `cargo build --locked --manifest-path src-tauri/Cargo.toml`。当前控制管道要求本机管理员权限。SSH 管理支持切换客户端、原生托管导入、凭证引用和连接配置管理。仅将可信服务器公钥用于连接配置。
+
+## 网卡关联
+
+`portweave interfaces` 读取服务的网卡快照，名称、描述和 SSID 使用十六进制字节表示。接口标识为 32 位十六进制 GUID。`portweave wifi on` 允许按需读取 Wi-Fi 当前连接，`wifi off` 关闭此策略，默认关闭。不会主动扫描热点或修改路由。
+
+`portweave associate PORT TARGET GUID,wired,-,same,-` 保存并启用关联规则。以实际接口类型选择 wired 或 wifi，第三项可填预期本机 IPv4 CIDR，第四项 routed 表示允许跨网段，最后一项可指定 Wi-Fi SSID 的十六进制字节。横线表示不限定。路由验证始终保留。`set` 保留已有绑定。停用后可用 `unbind PORT` 显式解除绑定。
