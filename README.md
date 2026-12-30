@@ -72,3 +72,7 @@ SSH 状态中的 signed 仅表示已完成签名。SSH-L 另查进程实际监�
 用 `portweave group PORT auto CANDIDATE ...` 新建或更新停用的 Windows 组。每个候选是单个带引号的参数，格式为 `ID;IPv4:PORT;GUID,wired,-,same,-;off`。最后一项 off 为关闭探测，显式选择 tcp 时仅定时尝试连接配置目标。固件升级端口请保持关闭。用 `enable PORT` 启动。
 
 `portweave priority GUID NUMBER` 保存网卡调度优先级，默认 100，值小优先，不改变系统跃点。`portweave mode PORT auto` 自动切换，hold 保持当前有效候选，lock:ID 锁定指定候选。锁定失效会停止转发。切换可能中断已有 TCP 会话。
+
+## 只读 MCP
+
+[配置、访问授权、Codex 和 Cursor 客户端模板](docs/MCP.md)。默认关闭，回环也要求令牌，局域网要求 HTTPS。

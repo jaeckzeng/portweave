@@ -5,6 +5,8 @@ mod credential;
 #[cfg(windows)]
 mod inventory;
 #[cfg(windows)]
+mod mcp;
+#[cfg(windows)]
 mod proxy;
 #[cfg(windows)]
 mod tunnels;
@@ -25,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "ssh"
                         | "key-info"
                         | "snapshot"
+                        | "mcp"
                         | "group"
                         | "mode"
                         | "priority"
