@@ -327,11 +327,16 @@ fn tick(
                 }
                 let mut req = zeroize::Zeroizing::new([0u8; REQUEST]);
                 if pipe.read_exact(req.as_mut()).is_ok() {
-                    let answer = if broker && req.starts_with(crate::credential::IMPORT) {
+                    let answer = if broker && req[0] == 0xff {
                         "error unsupported".into()
-                    } else if let Some(data) = req.strip_prefix(crate::credential::IMPORT) {
-                        crate::credential::store(data)
-                            .unwrap_or_else(|_| "error credential storage failed".into())
+                    } else if req.starts_with(crate::credential::IMPORT)
+                        || req.starts_with(crate::credential::SESSION)
+                    {
+                        crate::credential::store(
+                            &req[4..],
+                            req.starts_with(crate::credential::SESSION),
+                        )
+                        .unwrap_or_else(|_| "error credential storage failed".into())
                     } else {
                         let text = std::str::from_utf8(req.as_ref())
                             .unwrap_or("")

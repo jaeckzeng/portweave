@@ -13,13 +13,19 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use zeroize::Zeroizing;
 pub const IMPORT: &[u8] = b"\xffED1";
+pub const SESSION: &[u8] = b"\xffED2";
+#[derive(Clone, Copy)]
+pub enum Consent {
+    Managed,
+    Session,
+}
 const LIMIT: u64 = 64 * 1024;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub fn submit(
     path: &Path,
     prompt: impl FnOnce() -> Result<Zeroizing<String>>,
-    confirm: impl FnOnce(&str) -> bool,
+    confirm: impl FnOnce(&str) -> Option<Consent>,
 ) -> Result<String> {
     let canonical = std::path::absolute(path)?;
     if !matches!(canonical.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
@@ -54,11 +60,13 @@ pub fn submit(
         .key_data()
         .ed25519()
         .ok_or("only Ed25519 import is currently supported")?;
-    if !confirm(&key.public_key().fingerprint(HashAlg::Sha256).to_string()) {
-        return Err("未授权托管".into());
-    }
+    let header = match confirm(&key.public_key().fingerprint(HashAlg::Sha256).to_string()) {
+        Some(Consent::Managed) => IMPORT,
+        Some(Consent::Session) => SESSION,
+        None => return Err("已取消导入".into()),
+    };
     let mut packet = Zeroizing::new(Vec::with_capacity(IMPORT.len() + 64));
-    packet.extend_from_slice(IMPORT);
+    packet.extend_from_slice(header);
     packet.extend_from_slice(Zeroizing::new(pair.to_bytes()).as_ref());
     crate::ipc::exchange(&packet)
 }
@@ -132,15 +140,19 @@ pub fn choose() -> Result<String> {
     let len = path.iter().position(|c| *c == 0).ok_or("路径过长")?;
     let chosen = std::ffi::OsString::from_wide(&path[..len]);
     submit(Path::new(&chosen), password, |fingerprint| {
-        let message:Vec<u16>=format!("公钥指纹 {fingerprint}\n\n是否允许 PortWeave 服务加密保存此私钥并在无人登录时使用？\n原文件不会修改，后续变更不会自动同步。系统管理员仍可访问服务。\0").encode_utf16().collect();
+        let message:Vec<u16>=format!("公钥指纹 {fingerprint}\n\n是否允许 PortWeave 服务加密保存此私钥并在无人登录时使用？\n选“是”授权托管。选“否”仅在本次服务运行期间解锁，服务重启后需要重新导入同一把密钥，不能无人值守恢复。选“取消”放弃导入。\n原文件不会修改，后续变更不会自动同步。系统管理员仍可访问服务。\0").encode_utf16().collect();
         // SAFETY: message is NUL terminated and valid until MessageBoxW returns.
         unsafe {
-            MessageBoxW(
+            match MessageBoxW(
                 std::ptr::null_mut(),
                 message.as_ptr(),
                 w!("PortWeave · 确认私钥托管"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-            ) == IDYES
+                MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONWARNING,
+            ) {
+                IDYES => Some(Consent::Managed),
+                IDNO => Some(Consent::Session),
+                _ => None,
+            }
         }
     })
 }

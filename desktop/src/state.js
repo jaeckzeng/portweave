@@ -156,7 +156,10 @@ export function credentials(frame) {
       !/^[a-f0-9]{32}$/.test(id) ||
       !pin ||
       f.profiles === undefined ||
-      f.managed !== "true"
+      !(
+        f.managed === "true" ||
+        (f.managed === "false" && ["true", "false"].includes(f.unlocked))
+      )
     )
       throw Error("凭证数据不完整");
     return {
@@ -165,7 +168,10 @@ export function credentials(frame) {
       pin,
       alias: f.alias === "-" ? "" : f.alias,
       refs: f.profiles ? f.profiles.split(",") : [],
-      available: pin.startsWith("SHA256:"),
+      managed: f.managed === "true",
+      available:
+        pin.startsWith("SHA256:") &&
+        (f.managed === "true" || f.unlocked === "true"),
     };
   });
 }

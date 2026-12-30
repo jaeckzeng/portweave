@@ -46,8 +46,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("restored {} disabled rules", commands.len());
             Ok(())
         }
-        [cmd, consent, path] if cmd == "key-import" && consent == "--allow-unattended" => {
-            credential::import(std::path::Path::new(path))
+        [cmd, consent, path]
+            if cmd == "key-import"
+                && (consent == "--allow-unattended" || consent == "--session") =>
+        {
+            credential::import(std::path::Path::new(path), consent == "--session")
         }
         [cmd, op] if cmd == "service" => {
             println!(

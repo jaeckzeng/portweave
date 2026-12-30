@@ -1,18 +1,59 @@
-pub use portweave::import::IMPORT;
+pub use portweave::import::{Consent, IMPORT, SESSION};
+use std::{collections::BTreeMap, sync::Mutex};
+static MEMORY: Mutex<BTreeMap<[u8; 16], Zeroizing<Vec<u8>>>> = Mutex::new(BTreeMap::new());
+const KEYS: &str = "SessionKeys";
+pub fn sessions() -> Result<BTreeMap<String, String>> {
+    Ok(crate::tunnels::entries(KEYS)?)
+}
+pub fn unlocked(id: &str) -> bool {
+    u128::from_str_radix(id, 16).is_ok_and(|n| {
+        MEMORY
+            .lock()
+            .is_ok_and(|m| m.contains_key(&n.to_be_bytes()))
+    })
+}
+pub fn remove_session(id: &str) -> Result<bool> {
+    if id.len() != 32 || !sessions()?.contains_key(&id.to_ascii_lowercase()) {
+        return Ok(false);
+    }
+    let bytes = u128::from_str_radix(id, 16)?.to_be_bytes();
+    let mut memory = MEMORY.lock().map_err(|_| "session unavailable")?;
+    crate::tunnels::root(KEYS)?.delete_value(id)?;
+    memory.remove(&bytes);
+    Ok(true)
+}
+fn fingerprint(pair: &Ed25519Keypair) -> String {
+    PrivateKey::from(pair.clone())
+        .public_key()
+        .fingerprint(HashAlg::Sha256)
+        .to_string()
+}
 use portweave::vault::Vault;
 use ssh_key::{private::Ed25519Keypair, HashAlg, PrivateKey};
 use std::path::Path;
 use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub fn import(path: &Path) -> Result<()> {
-    import_with(path, || {
-        Ok(Zeroizing::new(rpassword::prompt_password(
-            "Key passphrase: ",
-        )?))
-    })
+pub fn import(path: &Path, session: bool) -> Result<()> {
+    import_with(
+        path,
+        if session {
+            Consent::Session
+        } else {
+            Consent::Managed
+        },
+        || {
+            Ok(Zeroizing::new(rpassword::prompt_password(
+                "Key passphrase: ",
+            )?))
+        },
+    )
 }
-fn import_with(path: &Path, prompt: impl FnOnce() -> Result<Zeroizing<String>>) -> Result<()> {
-    let reply = portweave::import::submit(path, prompt, |_| true)?;
+fn import_with(
+    path: &Path,
+    consent: Consent,
+    prompt: impl FnOnce() -> Result<Zeroizing<String>>,
+) -> Result<()> {
+    let reply = portweave::import::submit(path, prompt, |_| Some(consent))?;
     println!("{reply}");
     Ok(())
 }
@@ -29,11 +70,26 @@ fn description(id: [u8; 16], pair: Ed25519Keypair) -> String {
         key.public_key().fingerprint(HashAlg::Sha256)
     )
 }
-pub fn store(payload: &[u8]) -> Result<String> {
+pub fn store(payload: &[u8], session: bool) -> Result<String> {
     if payload.len() < 64 || payload[64..].iter().any(|b| *b != 0) {
         return Err("invalid credential frame".into());
     }
     let pair = decode(&payload[..64])?;
+    if session {
+        let pin = fingerprint(&pair);
+        let id = if let Some((key, _)) = sessions()?.into_iter().find(|(_, value)| *value == pin) {
+            u128::from_str_radix(&key, 16)?.to_be_bytes()
+        } else {
+            let id = portweave::vault::random_id()?;
+            crate::tunnels::insert(KEYS, &format!("{:032x}", u128::from_be_bytes(id)), &pin)?;
+            id
+        };
+        MEMORY
+            .lock()
+            .map_err(|_| "session unavailable")?
+            .insert(id, Zeroizing::new(payload[..64].to_vec()));
+        return Ok(description(id, pair));
+    }
     let vault = Vault::service()?;
     let id = vault.store(Zeroizing::new(payload[..64].to_vec()))?;
     Ok(description(id, pair))
@@ -43,6 +99,14 @@ pub fn load(text: &str) -> Result<([u8; 16], Ed25519Keypair)> {
         return Err("invalid credential ID".into());
     }
     let id = u128::from_str_radix(text, 16)?.to_be_bytes();
+    if let Some(pin) = sessions()?.get(&text.to_ascii_lowercase()) {
+        let memory = MEMORY.lock().map_err(|_| "session unavailable")?;
+        let pair = decode(memory.get(&id).ok_or("credential-locked")?)?;
+        if fingerprint(&pair) != *pin {
+            return Err("session identity changed".into());
+        }
+        return Ok((id, pair));
+    }
     let pair = decode(&Vault::service()?.load(&id)?)?;
     Ok((id, pair))
 }
@@ -112,10 +176,26 @@ mod tests {
         std::io::Write::write_all(&mut file, encrypted.as_bytes()).unwrap();
         drop(file);
         let before = std::fs::metadata(&path).unwrap().file_attributes();
-        assert!(import_with(&path, || Ok(Zeroizing::new("wrong".into()))).is_err());
+        assert!(import_with(&path, Consent::Managed, || Ok(Zeroizing::new(
+            "wrong".into()
+        )))
+        .is_err());
         println!("identity {}", key.public_key().to_openssh().unwrap());
         println!("expected {}", key.public_key().fingerprint(HashAlg::Sha256));
-        import_with(&path, || Ok(password)).unwrap();
+        if std::env::var_os("PW_CHECK_SESSION").is_some() {
+            let submit = || {
+                portweave::import::submit(
+                    &path,
+                    || Ok(password.clone()),
+                    |_| Some(Consent::Session),
+                )
+                .unwrap()
+            };
+            let session = submit();
+            assert_eq!(session, submit());
+            println!("session {session}");
+        }
+        import_with(&path, Consent::Managed, || Ok(password)).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().file_attributes(), before);
         assert!(std::fs::read(&path).unwrap() == encrypted.as_bytes());
         std::fs::remove_file(&path).unwrap();
