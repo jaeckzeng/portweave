@@ -66,3 +66,9 @@ SSH 状态中的 signed 仅表示已完成签名。SSH-L 另查进程实际监�
 `portweave interfaces` 读取服务的网卡快照，名称、描述和 SSID 使用十六进制字节表示。接口标识为 32 位十六进制 GUID。`portweave wifi on` 允许按需读取 Wi-Fi 当前连接，`wifi off` 关闭此策略，默认关闭。不会主动扫描热点或修改路由。
 
 `portweave associate PORT TARGET GUID,wired,-,same,-` 保存并启用关联规则。以实际接口类型选择 wired 或 wifi，第三项可填预期本机 IPv4 CIDR，第四项 routed 表示允许跨网段，最后一项可指定 Wi-Fi SSID 的十六进制字节。横线表示不限定。路由验证始终保留。`set` 保留已有绑定。停用后可用 `unbind PORT` 显式解除绑定。
+
+## 互斥组
+
+用 `portweave group PORT auto CANDIDATE ...` 新建或更新停用的 Windows 组。每个候选是单个带引号的参数，格式为 `ID;IPv4:PORT;GUID,wired,-,same,-;off`。最后一项 off 为关闭探测，显式选择 tcp 时仅定时尝试连接配置目标。固件升级端口请保持关闭。用 `enable PORT` 启动。
+
+`portweave priority GUID NUMBER` 保存网卡调度优先级，默认 100，值小优先，不改变系统跃点。`portweave mode PORT auto` 自动切换，hold 保持当前有效候选，lock:ID 锁定指定候选。锁定失效会停止转发。切换可能中断已有 TCP 会话。

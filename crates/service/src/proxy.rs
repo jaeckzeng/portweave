@@ -1,4 +1,5 @@
 //! IPv4 rules with loopback listeners. Only the SCM process calls this adapter.
+mod group;
 use crate::inventory::{Cache, Inventory};
 use portweave_core::{network::Binding, portproxy::*};
 use std::{
@@ -325,7 +326,7 @@ use std::{
 };
 const ROOT: &str = r"SOFTWARE\PortWeave\RulesV1";
 struct Worker {
-    wifi: Option<u128>,
+    wifi: Vec<u128>,
     stop: mpsc::Sender<()>,
     thread: thread::JoinHandle<()>,
     state: Arc<Mutex<String>>,
@@ -531,7 +532,15 @@ impl Manager {
                 return Err(Failure::Invalid);
             }
             let key = open(port)?;
-            if value(&key, "Config")?.is_none() {
+            let Some(config) = value(&key, "Config")? else {
+                continue;
+            };
+            if let Some((flag, text)) = config.split_once(" group ") {
+                manager.spawn_group(
+                    port,
+                    flag == "on",
+                    text.parse().map_err(|_| Failure::Invalid)?,
+                )?;
                 continue;
             }
             let (r, enabled, binding) = load(&key, port)?;
@@ -542,14 +551,19 @@ impl Manager {
     fn update_demand(&self, policy: bool) {
         self.inventory.configure(
             policy,
-            self.workers.values().filter_map(|w| w.wifi).collect(),
+            self.workers
+                .values()
+                .flat_map(|w| w.wifi.iter().copied())
+                .collect(),
         )
     }
     fn spawn(&mut self, r: Rule, enabled: bool, binding: Option<Binding>) -> R<()> {
         let wifi = binding
             .as_ref()
             .filter(|b| enabled && b.wifi)
-            .map(|b| b.guid);
+            .map(|b| b.guid)
+            .into_iter()
+            .collect();
         let cache = self.inventory.cache.clone();
         let (stop, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new("observed=unknown initializing".into()));
@@ -571,6 +585,19 @@ impl Manager {
     }
     pub fn command(&mut self, request: &str) -> R<String> {
         let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
+        if let ["priority", guid, number] = parts.as_slice() {
+            if guid.len() != 32 || !guid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Failure::Invalid);
+            }
+            let v = number.parse::<u32>().map_err(|_| Failure::Invalid)?;
+            root()?
+                .set_value(
+                    format!("Priority-{}", guid.to_ascii_lowercase()),
+                    &v.to_string(),
+                )
+                .map_err(|_| Failure::Journal)?;
+            return Ok("saved".into());
+        }
         if parts == ["interfaces"] {
             return Ok(self.inventory.cache.list());
         }
@@ -601,6 +628,14 @@ impl Manager {
             .ok()
             .filter(|x| *x > 0)
             .ok_or(Failure::Invalid)?;
+        let current = match root()?.open_subkey(port.to_string()) {
+            Ok(key) => value(&key, "Config")?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            _ => return Err(Failure::Read),
+        };
+        if *op == "group" || current.as_deref().is_some_and(|s| s.contains(" group ")) {
+            return self.group_command(port, op, rest, current.as_deref());
+        }
         let (r, enabled, binding) = match (*op, rest) {
             ("set", [target]) => {
                 let old = match root()?.open_subkey(port.to_string()) {

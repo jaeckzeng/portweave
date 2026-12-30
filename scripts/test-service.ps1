@@ -148,6 +148,22 @@ try {
         Invoke-Rule @('remove',"$p")
     }
     if ((Invoke-Rule @('list')) -ne 'rules') { throw 'Residual config' }
+    Invoke-Rule @('priority',$guid,'10')
+    Invoke-Rule @('group',"$entry",'auto',"first;127.0.0.1:$port;$guid,wired,127.0.0.0/8,same,-;off","invalid;127.0.0.1:$other;$guid,wired,192.0.2.0/24,same,-;off")
+    Invoke-Rule @('enable',"$entry")
+    Wait-Rule $entry 'true'
+    if (!((Invoke-Rule @('list')) -match 'selected=first ')) { throw 'First eligible candidate not selected' }
+    Invoke-Rule @('mode',"$entry",'lock:invalid')
+    Wait-Rule $entry 'false'
+    Restart-Service PortWeave
+    Wait-Rule $entry 'false'
+    if (!((Invoke-Rule @('list')) -match 'group=lock:invalid .*selected=- ')) { throw 'Invalid lock failed open' }
+    Invoke-Rule @('mode',"$entry",'hold')
+    Wait-Rule $entry 'true'
+    Invoke-Rule @('disable',"$entry")
+    Wait-Rule $entry 'false'
+    Invoke-Rule @('remove',"$entry")
+    Write-Output 'Group lock, restart and release verified'
     & "$PSScriptRoot/test-managed-ssh.ps1" -Exe $exe -Reference $reference -Identity $identity
     Stop-Service PortWeave
 } finally {
