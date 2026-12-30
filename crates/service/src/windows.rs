@@ -32,7 +32,7 @@ use windows_sys::{
 
 const NAME: &str = "PortWeave";
 const PIPE: &str = r"\\.\pipe\PortWeave.Status.v1";
-const RESPONSE: &[u8] = b"PortWeave/1 service=running forwarding=unavailable\n";
+const FRAME: usize = 96;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 define_windows_service!(dispatch, service_main);
 
@@ -69,12 +69,22 @@ fn service_main(_: Vec<OsString>) {
         return;
     };
     let serve = || -> Result<()> {
+        let mut pending = report(ServiceState::StartPending, 0);
+        pending.wait_hint = Duration::from_secs(25);
+        pending.checkpoint = 1;
+        handle.set_service_status(pending)?;
         let mut pipe = create()?;
+        let state = crate::proxy::startup()
+            .map(str::to_owned)
+            .unwrap_or_else(|e| format!("error-{e:?}"));
+        let mut frame = [0u8; FRAME];
+        let line = format!("PortWeave/1 service=running forwarding={state}");
+        frame[..line.len()].copy_from_slice(line.as_bytes());
         handle.set_service_status(report(ServiceState::Running, 0))?;
         let mut sent = None;
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
-            tick(&mut pipe, &mut sent)?;
+            tick(&mut pipe, &mut sent, &frame)?;
         }
         Ok(())
     };
@@ -126,7 +136,7 @@ fn create() -> io::Result<File> {
     }
 }
 
-fn tick(pipe: &mut File, sent: &mut Option<Instant>) -> io::Result<()> {
+fn tick(pipe: &mut File, sent: &mut Option<Instant>, frame: &[u8]) -> io::Result<()> {
     let raw = pipe.as_raw_handle();
     // SAFETY: the file remains open, with synchronous, nonwaiting I/O.
     let connected = unsafe { ConnectNamedPipe(raw, null_mut()) };
@@ -137,7 +147,7 @@ fn tick(pipe: &mut File, sent: &mut Option<Instant>) -> io::Result<()> {
     };
     match state {
         ERROR_PIPE_LISTENING => return Ok(()),
-        ERROR_PIPE_CONNECTED if sent.is_none() => match pipe.write_all(RESPONSE) {
+        ERROR_PIPE_CONNECTED if sent.is_none() => match pipe.write_all(frame) {
             Ok(()) => {
                 *sent = Some(Instant::now());
                 return Ok(());
@@ -172,11 +182,14 @@ pub fn status() -> Result<()> {
     if state.current_state != ServiceState::Running || state.process_id != Some(pid) {
         return Err("unexpected pipe server".into());
     }
-    let mut bytes = vec![0; RESPONSE.len()];
+    let mut bytes = vec![0; FRAME];
     file.read_exact(&mut bytes)?;
-    if bytes != RESPONSE {
+    let line = std::str::from_utf8(&bytes)?.trim_end_matches(char::from(0));
+    if !line.starts_with("PortWeave/1 service=running forwarding=")
+        || line.chars().any(char::is_control)
+    {
         return Err("unexpected status frame".into());
     }
-    print!("{}", std::str::from_utf8(&bytes)?);
+    println!("{line}");
     Ok(())
 }

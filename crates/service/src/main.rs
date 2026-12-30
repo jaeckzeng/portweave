@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod proxy;
+#[cfg(windows)]
 mod windows;
 
 #[cfg(windows)]
