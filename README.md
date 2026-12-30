@@ -54,3 +54,7 @@ SSH 配置由 Windows 服务保存。当前支持 OpenSSH 格式的 Ed25519 私�
 | `remove RULE`、`profile-remove NAME`、`key-remove ID` | 依次移除已停规则、无引用连接和无引用凭证 |
 
 SSH 状态中的 signed 仅表示已完成签名。SSH-L 另查进程实际监听。SSH-R 未经远端独立确认时保持 unknown。
+
+## Windows 桌面开发
+
+在 desktop 目录用 Node 24 执行 `npm ci --ignore-scripts`、`npm run check`、`npm test`、`npm run build`。用 `npx playwright install chromium --only-shell` 和 `npm run e2e` 运行模拟服务的浏览器回归。Windows 安装 MSVC、WebView2 和 Rust 后运行 `cargo build --locked --manifest-path src-tauri/Cargo.toml`。当前控制管道要求本机管理员权限。SSH 管理支持切换客户端、原生托管导入、凭证引用和连接配置管理。仅将可信服务器公钥用于连接配置。

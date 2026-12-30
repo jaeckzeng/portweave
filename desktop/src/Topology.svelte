@@ -7,14 +7,48 @@
 
   /** @type {Props} */
   let { row, preview = false } = $props();
-  let known=$derived(!preview && row.observed && !['unknown','none'].includes(row.observed) && row.match!=='已过期');
-  let tone=$derived(preview?'gray':row.error?'red':known&&row.ready==='true'?'green':'gray');
+  let known = $derived(
+    !preview &&
+      row.observed &&
+      !["unknown", "none"].includes(row.observed) &&
+      row.match !== "已过期",
+  );
+  let tone = $derived(
+    preview
+      ? "gray"
+      : row.error
+        ? "red"
+        : known && row.ready === "true"
+          ? "green"
+          : "gray",
+  );
 </script>
-<div class="topheading"><b>{preview?'配置预览':known?'观测拓扑':'配置路径 · 未确认'}</b><span>{preview?'尚未部署':row.error||row.status}</span></div>
+
+<div class="topheading">
+  <b>{preview ? "配置预览" : known ? "观测拓扑" : "配置路径 · 未确认"}</b><span>
+    {preview ? "尚未部署" : row.error || row.status}
+  </span>
+</div>
 <div class="diagram {tone}">
-  <div class="device"><small>{row.left} · 监听</small><strong>{row.listen||'—'}</strong>{#if row.listen?.startsWith('0.0.0.0:')}<small>全部接口 · 不可作为目的地址</small>{/if}</div>
-  <svg viewBox="0 0 60 16" aria-label="业务发起方向"><path d="M0 8H56M49 2L56 8L49 14"/></svg>
-  <div class="device engine"><small>{row.via}</small><strong>{row.detail}</strong></div>
-  <svg viewBox="0 0 60 16" aria-label="业务发起方向"><path d="M0 8H56M49 2L56 8L49 14"/></svg>
-  <div class="device"><small>{row.right} · 目标{known?'':'（配置值）'}</small><strong>{known?row.observed:row.target||'—'}</strong></div>
+  <div class="device">
+    <small>{row.left} · 监听</small><strong>
+      {row.listen || "—"}
+    </strong>{#if row.listen?.startsWith("0.0.0.0:")}<small>
+        全部接口 · 不可作为目的地址
+      </small>{/if}
+  </div>
+  <svg viewBox="0 0 60 16" aria-label="业务发起方向">
+    <path d="M0 8H56M49 2L56 8L49 14" />
+  </svg>
+  <div class="device engine">
+    <small>{row.via}</small><strong>{row.detail}</strong>
+  </div>
+  <svg viewBox="0 0 60 16" aria-label="业务发起方向">
+    <path d="M0 8H56M49 2L56 8L49 14" />
+  </svg>
+  <div class="device">
+    <small>{row.right} · 目标{known ? "" : "（配置值）"}</small><strong>
+      {known ? row.observed : row.target || "—"}
+    </strong>
+  </div>
 </div>

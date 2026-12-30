@@ -414,7 +414,9 @@ impl Manager {
                 let mut result = "keys".to_string();
                 for bytes in vault.ids().map_err(|_| "vault enumeration failed")? {
                     let key = format!("{:032x}", u128::from_be_bytes(bytes));
-                    if let Ok(info) = credential::info(&key) {
+                    {
+                        let info = credential::info(&key)
+                            .unwrap_or_else(|_| format!("credential {key} ed25519 unavailable"));
                         let alias = aliases.get(&key).map(String::as_str).unwrap_or("-");
                         let refs = references(&key)?;
                         result.push_str(&format!(

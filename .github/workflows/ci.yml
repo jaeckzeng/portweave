@@ -45,4 +45,6 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      - run: npx playwright install chromium --only-shell
+      - run: npm run e2e
       - run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml

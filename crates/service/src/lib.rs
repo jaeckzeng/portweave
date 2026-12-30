@@ -9,6 +9,8 @@ pub mod vault;
 pub mod signing;
 
 #[cfg(windows)]
+pub mod import;
+#[cfg(windows)]
 pub mod ipc;
 #[cfg(windows)]
 pub mod process;

@@ -1,0 +1,105 @@
+import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    window.sent = [];
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command, args) => {
+        if (command === "import_key") {
+          window.sent.push([command, args]);
+          return "credential imported";
+        }
+        const text = args.words.join(" ");
+        window.sent.push(text);
+        if (text === "snapshot")
+          return [
+            "rules",
+            "127.0.0.1:8080 configured=192.0.2.3:80 enabled=true desired=192.0.2.3:80 observed=192.0.2.3:80 config_state=Match listener_ready=true revision=2 error=None sampled=" +
+              Math.floor(Date.now() / 1000),
+            "ssh",
+            "camera on lab R 127.0.0.1:9090 192.0.2.1:8080 client=system signed=true listener_ready=unknown",
+            "profiles",
+            "lab ssh.example 2222 demo fingerprint",
+          ].join("\n");
+        if (text === "ssh client")
+          return "client=system path=system version=OpenSSH";
+        if (text === "ssh keys")
+          return (
+            "keys\ncredential " +
+            "a".repeat(32) +
+            " ed25519 SHA256:example alias=fixture profiles=lab managed=true\ncredential " +
+            "b".repeat(32) +
+            " ed25519 unavailable alias=- profiles= managed=true"
+          );
+        if (text === "ssh profile-impact lab")
+          return "profile=lab credential=" + "a".repeat(32) + " rules=camera";
+        return "saved";
+      },
+    };
+  });
+  await page.setViewportSize({ width: 980, height: 660 });
+  await page.goto("/");
+});
+test("selection survives polling and preview sends the reviewed rule", async ({
+  page,
+}) => {
+  await page.getByText("camera", { exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.sent.length))
+    .toBeGreaterThan(1);
+  await expect(page.locator(".detail")).toContainText("camera");
+  await page.getByRole("button", {name:/新建规则/}).click();
+  await page.getByPlaceholder("8080", { exact: true }).fill("8111");
+  await page.getByPlaceholder("192.0.2.1:80").fill("192.0.2.9:88");
+  await expect(page.locator("dialog[open] .diagram")).toContainText(
+    "192.0.2.9:88",
+  );
+  await page.getByText("保存并启用").click();
+  await expect
+    .poll(() => page.evaluate(() => window.sent))
+    .toContain("set 8111 192.0.2.9:88");
+  expect(
+    await page.evaluate(() => document.body.scrollWidth),
+  ).toBeLessThanOrEqual(980);
+});
+test("credential references, replacement scope, consent and native import boundary", async ({
+  page,
+}) => {
+  await page.getByText("SSH 管理", { exact: true }).first().click();
+  const ui = page.locator("dialog[open]");
+  await expect(ui.getByText(/托管解密失败/)).toBeVisible();
+  await expect(
+    ui.locator("article").filter({ hasText: "fixture" }).getByText("删除"),
+  ).toBeDisabled();
+  await ui.getByText("替换凭证").click();
+  await expect(ui).toContainText("camera");
+  await ui.getByText("返回").click();
+  await ui.getByText("导入私钥").click();
+  await expect(ui).toContainText("已导入");
+  expect(await page.evaluate(() => window.sent.find(Array.isArray))).toEqual([
+    "import_key",
+    {},
+  ]);
+  await ui.getByText("新建连接").click();
+  await ui.getByLabel("配置名称").fill("test");
+  await ui.getByLabel("服务器地址").fill("ssh.example");
+  await ui.getByLabel("用户名").fill("example");
+  await ui.getByPlaceholder(/ssh-ed25519/).fill("ssh-ed25519 example");
+  await ui.locator("select").selectOption("a".repeat(32));
+  await ui.getByText("确认新建连接").click();
+  expect(
+    await page.evaluate(() =>
+      window.sent.some(
+        (s) => typeof s === "string" && s.startsWith("ssh profile "),
+      ),
+    ),
+  ).toBe(false);
+  await ui.getByRole("checkbox").check();
+  await ui.getByText("确认新建连接").click();
+  await expect
+    .poll(() => page.evaluate(() => window.sent))
+    .toContain(
+      "ssh profile test ssh.example 22 example " +
+        "a".repeat(32) +
+        " ssh-ed25519 example",
+    );
+});

@@ -1,21 +1,9 @@
-//! Interactive file loading runs only in the local client. The service accepts
-//! a fixed-size validated keypair, never an import path or passphrase.
+pub use portweave::import::IMPORT;
 use portweave::vault::Vault;
 use ssh_key::{private::Ed25519Keypair, HashAlg, PrivateKey};
-use std::{
-    fs::OpenOptions,
-    io::Read,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-};
+use std::path::Path;
 use zeroize::Zeroizing;
-pub const IMPORT: &[u8] = b"\xffED1";
-const LIMIT: u64 = 64 * 1024;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
 pub fn import(path: &Path) -> Result<()> {
     import_with(path, || {
         Ok(Zeroizing::new(rpassword::prompt_password(
@@ -24,43 +12,9 @@ pub fn import(path: &Path) -> Result<()> {
     })
 }
 fn import_with(path: &Path, prompt: impl FnOnce() -> Result<Zeroizing<String>>) -> Result<()> {
-    let canonical = std::path::absolute(path)?;
-    if !matches!(canonical.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
-    {
-        return Err("only local drive paths are accepted".into());
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(canonical)?;
-    let meta = file.metadata()?;
-    if !meta.is_file()
-        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || meta.len() > LIMIT
-    {
-        return Err("expected a regular local OpenSSH file of at most 64 KiB".into());
-    }
-    let mut pem = Zeroizing::new(Vec::with_capacity(LIMIT as usize + 1));
-    file.take(LIMIT + 1).read_to_end(&mut pem)?;
-    if pem.len() > LIMIT as usize {
-        return Err("file exceeds import limit".into());
-    }
-    let mut key =
-        PrivateKey::from_openssh(&pem).map_err(|_| "invalid OpenSSH private key format")?;
-    if key.is_encrypted() {
-        let password = prompt()?;
-        key = key
-            .decrypt(password.as_bytes())
-            .map_err(|_| "incorrect passphrase or damaged encrypted key")?;
-    }
-    let pair = key
-        .key_data()
-        .ed25519()
-        .ok_or("only Ed25519 import is currently supported")?;
-    let mut packet = Zeroizing::new(Vec::with_capacity(IMPORT.len() + 64));
-    packet.extend_from_slice(IMPORT);
-    packet.extend_from_slice(Zeroizing::new(pair.to_bytes()).as_ref());
-    crate::windows::exchange(&packet)
+    let reply = portweave::import::submit(path, prompt, |_| true)?;
+    println!("{reply}");
+    Ok(())
 }
 
 fn decode(bytes: &[u8]) -> Result<Ed25519Keypair> {
@@ -100,6 +54,7 @@ pub fn info(text: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs::OpenOptions, os::windows::fs::MetadataExt};
     #[test]
     fn inconsistent_pair_is_refused() {
         let mut bytes = Zeroizing::new(Ed25519Keypair::from_seed(&[3; 32]).to_bytes());
