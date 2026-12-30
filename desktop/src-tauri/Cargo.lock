@@ -2908,6 +2908,8 @@ version = "0.1.0"
 dependencies = [
  "portweave-core",
  "rpassword",
+ "schannel",
+ "serde_json",
  "sha2 0.10.9",
  "ssh-key",
  "windows-service",
@@ -2920,8 +2922,13 @@ dependencies = [
 name = "portweave-core"
 version = "0.1.0"
 dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "signature",
  "ssh-key",
+ "subtle",
 ]
 
 [[package]]
@@ -3282,6 +3289,12 @@ checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
 ]
+
+[[package]]
+name = "schannel"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "schemars"

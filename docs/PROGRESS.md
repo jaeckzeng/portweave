@@ -17,3 +17,4 @@ P1 df780b2 Windows CI 通过独立 SSH 认证、重连和系统与随附客户�
 e8838b0 的 Windows 服务测试验证真实 CIDR 失配撤销、重启和恢复。桌面网卡详情、绑定、策略及阻止原因已接入。
 P3 调度核心、Windows 组管理、独立网卡优先级、TCP 探测与 CLI 已编码。新增锁定失效后撤销、重启保持、解除后恢复集成测试。
 360cfbc Windows CI 已验证组锁定撤销、重启保持、解除锁定及恢复。桌面新建与编辑、组展开、分支拓扑、优先级与模式切换已编码。
+4bef26a 已通过 P3 双平台及桌面 CI。P4 完成只读 MCP 核心、Windows SChannel 适配与服务管理命令。Linux 28 项、MSVC Clippy 通过，HTTP/TLS 回环脚本已添加。

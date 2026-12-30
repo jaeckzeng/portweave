@@ -72,13 +72,30 @@ fn service_main(_: Vec<OsString>) {
             .map(str::to_owned)
             .unwrap_or_else(|e| format!("error-{e:?}"));
         let mut manager = crate::proxy::Manager::start();
+        let mut mcp = crate::mcp::Manager::restore();
         let mut ssh = crate::tunnels::Manager::restore();
         let line = format!("PortWeave/1 service=running forwarding={state}");
         handle.set_service_status(report(ServiceState::Running, 0))?;
         let mut session = Session::default();
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(Duration::from_millis(25))
         {
+            mcp.poll(|| {
+                let proxy = manager.as_mut().ok()?;
+                Some((
+                    proxy.command("list").ok()?,
+                    ssh.command("list").ok()?,
+                    proxy.command("interfaces").ok()?,
+                ))
+            });
             tick(&mut pipe, &mut session, |req| {
+                if let Some(command) = req.strip_prefix("mcp ") {
+                    return mcp
+                        .command(command)
+                        .unwrap_or_else(|e| format!("error {e}"));
+                }
+                if let Err(e) = mcp.invalidate(req) {
+                    return format!("error {e}");
+                }
                 if req == "snapshot" {
                     let Ok(proxy) = manager.as_mut() else {
                         return "error proxy unavailable".into();
