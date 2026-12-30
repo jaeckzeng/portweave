@@ -19,6 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, consent, path] if cmd == "key-import" && consent == "--allow-unattended" => {
             credential::import(std::path::Path::new(path))
         }
+        [cmd] if cmd == "routes-service" => windows::run_routes(),
         [cmd] if cmd == "service" => windows::run(),
         [cmd, ..]
             if matches!(
@@ -37,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         | "interfaces"
                         | "vault-check"
                         | "status"
+                        | "retire"
                         | "list"
                         | "set"
                         | "enable"

@@ -19,3 +19,4 @@ P3 调度核心、Windows 组管理、独立网卡优先级、TCP 探测与 CLI 
 360cfbc Windows CI 已验证组锁定撤销、重启保持、解除锁定及恢复。桌面新建与编辑、组展开、分支拓扑、优先级与模式切换已编码。
 4bef26a 已通过 P3 双平台及桌面 CI。P4 完成只读 MCP 核心、Windows SChannel 适配与服务管理命令。Linux 28 项、MSVC Clippy 通过，HTTP/TLS 回环脚本已添加。
 7a20263 Windows CI 已验证真实 MCP HTTP、资源撤销、轮换和 SChannel TLS。新增桌面授权、入口、令牌一次性显示与 docs/MCP.md。
+P5 虚拟服务账户、Portproxy 分权服务、受控安装脚本与 CI 安装修复卸载场景已编码。

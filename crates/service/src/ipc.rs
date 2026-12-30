@@ -16,11 +16,23 @@ use windows_sys::Win32::{
 };
 pub const NAME: &str = "PortWeave";
 pub const PIPE: &str = r"\\.\pipe\PortWeave.Control.v2";
+pub const ROUTES: &str = "PortWeaveRoutes";
+pub const ROUTE_PIPE: &str = r"\\.\pipe\PortWeave.Routes.v1";
 pub const FRAME: usize = 65536;
 pub const REQUEST: usize = 4096;
 pub fn exchange(command: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    exchange_with(NAME, PIPE, command)
+}
+pub fn routes(command: &str) -> Result<String, Box<dyn std::error::Error>> {
+    exchange_with(ROUTES, ROUTE_PIPE, command.as_bytes())
+}
+fn exchange_with(
+    name: &str,
+    pipe: &str,
+    command: &[u8],
+) -> Result<String, Box<dyn std::error::Error>> {
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
-    let service = manager.open_service(NAME, ServiceAccess::QUERY_STATUS)?;
+    let service = manager.open_service(name, ServiceAccess::QUERY_STATUS)?;
     if command.len() >= REQUEST {
         return Err("invalid request".into());
     }
@@ -30,7 +42,7 @@ pub fn exchange(command: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
             .write(true)
             .read(true)
             .custom_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
-            .open(PIPE)
+            .open(pipe)
         {
             Ok(f) => break f,
             Err(e)

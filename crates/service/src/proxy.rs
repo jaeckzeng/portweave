@@ -325,7 +325,7 @@ use std::{
     sync::{mpsc, Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-const ROOT: &str = r"SOFTWARE\PortWeave\RulesV1";
+const ROOT: &str = r"SOFTWARE\PortWeaveRoutes\RulesV1";
 struct Worker {
     wifi: Vec<u128>,
     stop: mpsc::Sender<()>,
@@ -378,6 +378,14 @@ fn open(port: u16) -> R<RegKey> {
         .map_err(|_| Failure::Read)
 }
 pub(crate) fn check_ssh_entry(addr: SocketAddr) -> R<()> {
+    if portweave::vault::service_sid()
+        .map_err(|_| Failure::Read)?
+        .starts_with("S-1-5-80-")
+    {
+        return portweave::ipc::routes(&format!("available {addr}"))
+            .map(|_| ())
+            .map_err(|_| Failure::Conflict);
+    }
     let port = addr.port();
     if overlaps(addr, endpoint(port)) {
         match root()?.open_subkey(port.to_string()) {
@@ -599,6 +607,25 @@ impl Manager {
                 .map_err(|_| Failure::Journal)?;
             return Ok("saved".into());
         }
+        if parts == ["retire"] {
+            let ports = self.workers.keys().copied().collect::<Vec<_>>();
+            for port in ports {
+                let key = open(port)?;
+                let text = value(&key, "Config")?.ok_or(Failure::Invalid)?;
+                let (_, spec) = text.split_once(' ').ok_or(Failure::Invalid)?;
+                if let Some(worker) = self.workers.remove(&port) {
+                    worker.shutdown()
+                }
+                key.set_value("Config", &format!("off {spec}"))
+                    .map_err(|_| Failure::Journal)?;
+                deploy(key, None)?;
+                if journal(&open(port)?)?.1.is_some() {
+                    return Err(Failure::Uncertain);
+                }
+            }
+            self.update_demand(false);
+            return Ok("retired".into());
+        }
         if parts == ["interfaces"] {
             return Ok(self.inventory.cache.list());
         }
@@ -608,6 +635,10 @@ impl Manager {
                 .map_err(|_| Failure::Journal)?;
             self.update_demand(*mode == "on");
             return Ok("accepted".into());
+        }
+        if let ["available", address] = parts.as_slice() {
+            check_ssh_entry(address.parse().map_err(|_| Failure::Invalid)?)?;
+            return Ok("available".into());
         }
         if parts == ["list"] {
             let mut out = String::from("rules");

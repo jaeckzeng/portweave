@@ -58,3 +58,7 @@ P2 服务端每秒更新网卡快照，关联元数据与目标同值保存。�
 
 使用无会话 Streamable HTTP POST /mcp，单连接单请求，无订阅。五种查询仅投影最近一次后台发布的快照。监听默认关闭。回环与 LAN 都要求白名单和服务生成的随机 256 位 Bearer 令牌，只持久化摘要。LAN 必须选择 Windows LocalMachine/My 证书 SHA-256 指纹并通过 SChannel 建立 TLS 1.2 或 1.3。私钥由操作系统保管。固定 Host 与同源 Origin，来源只取实际 TCP 对端。授权按 tcp、ssh、group、candidate、nic 独立检查。仅返回已授权且与期望一致的实际目标，未授权及不存在的详情查询统一为不可用。
 切换 MCP 配置后使所有先前接受但尚未处理完成的请求失去快照引用，令牌和权限不跨配置代沿用旧快照。
+
+## P5 服务分权
+
+正式安装采用虚拟服务账户 NT SERVICE\PortWeave，运行管理管道、MCP、DPAPI 和 OpenSSH。PortWeaveRoutes 作为独立 SCM 服务承载 IP Helper、Portproxy 与调度。其专用管道仅允许 SYSTEM 和前者服务 SID，另核对实际调用进程与 SCM 返回的运行中 PID，拒绝密钥导入。部署归属记录隔离存储在 HKLM\SOFTWARE\PortWeaveRoutes。原型的 SYSTEM 单服务模式仅用于已有兼容测试，不作为安装策略。卸载先撤销自有映射，失败保留服务和归属记录。升级保留服务身份，使用受保护程序目录内的独立暂存目录并核对哈希。

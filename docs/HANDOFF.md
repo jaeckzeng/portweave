@@ -22,3 +22,4 @@ feat/p3-scheduling 基于 b09357c。Linux 25 项通过，MSVC Clippy 通过。�
 feat/p3-scheduling PR #4。360cfbc [Windows 服务测试](https://github.com/jaeckzeng/portweave/actions/runs/52822426858) 通过。桌面 npm run build、3 单测和 4 项 Chromium 模拟 IPC 通过。跟进 P4 授权、只读 MCP 和 P5 安装恢复。
 feat/p4-mcp 基线 4bef26a。跟踪 Windows test-mcp.ps1，继续桌面授权、客户端模板、细化撤销和安全验证。尚未通知本机测试。
 feat/p4-mcp PR #5，Windows [7a20263](https://github.com/jaeckzeng/portweave/actions/runs/52824056125) 服务已通过。桌面 npm run check、构建、5 项浏览器通过。继续 P5 服务控制、配置和部署，按 KNOWN-ISSUES.md 补足限制。
+feat/p5-deployment 基线 594c6c2。MSVC Clippy 与 PowerShell 语法检查通过。跟进 desktop 中独立安装测试，待实现服务维护、日志迁移、备份和发布包。
