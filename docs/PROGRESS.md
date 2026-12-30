@@ -21,3 +21,4 @@ P3 调度核心、Windows 组管理、独立网卡优先级、TCP 探测与 CLI 
 7a20263 Windows CI 已验证真实 MCP HTTP、资源撤销、轮换和 SChannel TLS。新增桌面授权、入口、令牌一次性显示与 docs/MCP.md。
 P5 虚拟服务账户、Portproxy 分权服务、受控安装脚本与 CI 安装修复卸载场景已编码。
 新增本机服务管理、实际路径与账户显示、停止撤销和重启验证。桌面 5 项浏览器通过，Windows 构建切换到 release 模式。
+P5 e6584a5 的安装、分权转发、修复、DPAPI 解密及卸载已通过 Windows CI。新增凭证隔离的规则备份及恢复，核心 29 项通过。

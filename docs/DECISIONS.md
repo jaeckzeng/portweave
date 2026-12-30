@@ -64,3 +64,4 @@ P2 服务端每秒更新网卡快照，关联元数据与目标同值保存。�
 正式安装采用虚拟服务账户 NT SERVICE\PortWeave，运行管理管道、MCP、DPAPI 和 OpenSSH。PortWeaveRoutes 作为独立 SCM 服务承载 IP Helper、Portproxy 与调度。其专用管道仅允许 SYSTEM 和前者服务 SID，另核对实际调用进程与 SCM 返回的运行中 PID，拒绝密钥导入。部署归属记录隔离存储在 HKLM\SOFTWARE\PortWeaveRoutes。原型的 SYSTEM 单服务模式仅用于已有兼容测试，不作为安装策略。卸载先撤销自有映射，失败保留服务和归属记录。升级保留服务身份，使用受保护程序目录内的独立暂存目录并核对哈希。
 
 SCM 操作由本机管理客户端直接通过服务管理器执行。正常停止顺序为先主服务再路由服务，后者逐条撤销有证据的自有映射并保留启用状态。异常退出时由 SCM 恢复，启动时使用归属日志重建。Windows 测试构建以 release 和 Tauri custom-protocol 嵌入前端，安装验证成功后上传带提交号的构建物。
+规则备份 schema 1 严格解析，默认仅输出脱敏摘要。恢复只创建新记录且保持停用。SSH 认证材料不随配置迁移，恢复前核对本机同名连接和指纹。

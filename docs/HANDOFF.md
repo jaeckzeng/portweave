@@ -24,3 +24,4 @@ feat/p4-mcp 基线 4bef26a。跟踪 Windows test-mcp.ps1，继续桌面授权、
 feat/p4-mcp PR #5，Windows [7a20263](https://github.com/jaeckzeng/portweave/actions/runs/52824056125) 服务已通过。桌面 npm run check、构建、5 项浏览器通过。继续 P5 服务控制、配置和部署，按 KNOWN-ISSUES.md 补足限制。
 feat/p5-deployment 基线 594c6c2。MSVC Clippy 与 PowerShell 语法检查通过。跟进 desktop 中独立安装测试，待实现服务维护、日志迁移、备份和发布包。
 feat/p5-deployment，e6584a5 后新增 service status/start/stop/restart。MSVC Clippy、前端检查、构建和 5 项浏览器验证通过。核对 desktop 安装步骤及产物，继续补齐配置和诊断。
+feat/p5-deployment，e6584a5 [首轮安装](https://github.com/jaeckzeng/portweave/actions/runs/52825025297) 通过。后续 release 构建验证安装后的 SSH 和备份。cargo test --workspace --locked 29 项及 Windows Clippy 通过。

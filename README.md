@@ -76,3 +76,11 @@ SSH 状态中的 signed 仅表示已完成签名。SSH-L 另查进程实际监�
 ## 只读 MCP
 
 [配置、访问授权、Codex 和 Cursor 客户端模板](docs/MCP.md)。默认关闭，回环也要求令牌，局域网要求 HTTPS。
+
+## 管理和备份
+
+在本机管理员终端使用 `portweave service status` 查看两个服务、账户和安装路径。将 status 替换为 start、stop 或 restart 可启动、停止或重启。停止会中断隧道，撤销可确认归属的转发，并保留启用状态。不可确认的映射保留供人工核对。请勿直接删除服务或安装目录。
+
+- `portweave export REPORT.json` 默认导出脱敏规则摘要，不可还原。
+- `portweave export --include-network BACKUP.json` 生成包含地址、SSID 限定、SSH 主机和用户名等信息的私有规则备份，文件必须不存在，应保存在受保护目录，禁止提交到公开仓库。
+- `portweave import BACKUP.json` 仅恢复新规则。先在目标机器重新导入密钥并创建同名、同用户、同主机公钥指纹的 SSH 配置。关联规则必须重新核对本机网卡 GUID。恢复项一律停用，逐条审阅后启用。遇到运行时冲突会报告已写入数量，不覆盖已有规则。MCP 授权、访问令牌、私钥、口令及部署归属不随规则恢复。

@@ -688,10 +688,31 @@ impl Manager {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             _ => return Err(Failure::Read),
         };
+        if matches!(*op, "restore-rule" | "restore-group") && current.is_some() {
+            return Err(Failure::Conflict);
+        }
+        if *op == "restore-group" {
+            return self.group_command(port, "group", rest, None);
+        }
         if *op == "group" || current.as_deref().is_some_and(|s| s.contains(" group ")) {
             return self.group_command(port, op, rest, current.as_deref());
         }
         let (r, enabled, binding) = match (*op, rest) {
+            ("restore-rule", [target, raw]) => {
+                if crate::tunnels::reserves(endpoint(port)).map_err(|_| Failure::Read)? {
+                    return Err(Failure::Conflict);
+                }
+                let binding = if *raw == "-" {
+                    None
+                } else {
+                    let b = raw.parse::<Binding>().map_err(|_| Failure::Invalid)?;
+                    if !self.inventory.cache.validate(&b) {
+                        return Err(Failure::Invalid);
+                    }
+                    Some(b)
+                };
+                (mapping(&format!("{port} {target}"))?, false, binding)
+            }
             ("set", [target]) => {
                 let old = match root()?.open_subkey(port.to_string()) {
                     Ok(key) if value(&key, "Config")?.is_some() => load(&key, port)?.2,
