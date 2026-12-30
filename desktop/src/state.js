@@ -39,6 +39,7 @@ export function parse(text, now = Date.now()) {
       binding: readBinding(f.binding),
       group: f.group,
       chosen: f.selected,
+      probe: f.probe === "true",
       reach: stale ? "已过期" : reachability(f.target_reachability),
       candidates: f.candidates?.split("|").map((text) => {
         const [id, target, binding, probe, priority, reason, health] =

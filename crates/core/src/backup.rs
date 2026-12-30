@@ -30,6 +30,8 @@ enum Rule {
         port: Entry,
         target: SocketAddr,
         binding: Option<String>,
+        #[serde(default)]
+        probe: bool,
         enabled: bool,
     },
     Group {
@@ -127,6 +129,7 @@ impl Backup {
                     port,
                     target,
                     binding,
+                    probe: attrs.get("probe") == Some(&"true"),
                     enabled,
                 });
             }
@@ -199,6 +202,7 @@ impl Backup {
                     port,
                     target,
                     binding,
+                    probe,
                     ..
                 } => {
                     if !target.is_ipv4()
@@ -212,7 +216,10 @@ impl Backup {
                     } else {
                         "-".into()
                     };
-                    format!("restore-rule {port} {target} {value}")
+                    format!(
+                        "restore-rule {port} {target} {value}{}",
+                        if probe { " probe=tcp" } else { "" }
+                    )
                 }
                 Rule::Group {
                     port,
@@ -265,6 +272,17 @@ impl Backup {
 mod tests {
     use super::*;
     const DATA:&str="rules\n127.0.0.1:8800 enabled=true configured=192.0.2.1:80 binding=- observed=192.0.2.4:22\nssh\ncam on test L 127.0.0.1:9090 127.0.0.1:80 signed=true\nprofiles\ntest host.example 22 operator fingerprint";
+    #[test]
+    fn probe_requires_explicit_restore_flag() {
+        let data = Backup::capture(&DATA.replace("binding=-", "binding=- probe=true")).unwrap();
+        let empty =
+            Backup::capture("rules\nssh\nprofiles\ntest host.example 22 operator fingerprint")
+                .unwrap();
+        assert_eq!(
+            empty.plan(&data.export(true).unwrap()).unwrap()[0],
+            "restore-rule 8800 192.0.2.1:80 - probe=tcp"
+        );
+    }
     #[test]
     fn redacted_export_and_safe_restore() {
         let data = Backup::capture(DATA).unwrap();

@@ -148,6 +148,18 @@ try {
     Invoke-Rule @('associate',"$entry","127.0.0.1:$port","$guid,wired,127.0.0.0/8,same,-")
     Wait-Rule $entry 'true'
     Write-Output 'Associated rule withdrew and recovered independently'
+    if(!((Invoke-Rule @('list')) -match "^127[.]0[.]0[.]1:$entry .*probe=false target_reachability=not_checked")){throw 'Probing on by default'}
+    $fixture=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $fixture.Start()
+    try {
+        Invoke-Rule @('set',"$entry","127.0.0.1:$($fixture.LocalEndpoint.Port)",'probe=tcp')
+        foreach($n in 1..40){
+            $rows=Invoke-Rule @('list')
+            if($rows -match "^127[.]0[.]0[.]1:$entry .*probe=true target_reachability=reachable"){break}
+            Start-Sleep -Milliseconds 250
+        }
+        if(!$fixture.Pending() -or !($rows -match 'target_reachability=reachable')){throw 'Explicit TCP probe failed'}
+    } finally {$fixture.Stop()}
     Invoke-Rule @('disable',"$entry")
     Wait-Rule $entry 'false'
     Wait-Rule $other 'true'

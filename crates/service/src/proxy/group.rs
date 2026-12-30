@@ -3,13 +3,13 @@ use super::*;
 use portweave_core::schedule::{Debounce, Group, Mode, Scheduler};
 
 #[derive(Default)]
-struct Probe {
+pub(super) struct Probe {
     job: Option<thread::JoinHandle<&'static str>>,
     last: Option<(Instant, &'static str)>,
     misses: Debounce,
 }
 impl Probe {
-    fn sample(&mut self, target: SocketAddr, active: bool) -> (&'static str, bool) {
+    pub(super) fn sample(&mut self, target: SocketAddr, active: bool) -> (&'static str, bool) {
         if !active {
             self.last = None;
             self.misses = Debounce::default();
@@ -120,7 +120,7 @@ fn run(
             target: selected.unwrap_or(&group.candidates[0]).target.into(),
         };
         let enabled = choice.is_some();
-        let mut before = observe(r, enabled);
+        let mut before = observe(r, enabled, true);
         let switched = choice != last;
         if switched {
             retry = Instant::now()
@@ -140,7 +140,7 @@ fn run(
                 }
                 deploy(key, enabled.then_some(r))
             });
-            before = observe(r, enabled);
+            before = observe(r, enabled, false);
             initial = result.is_err();
             if let Err(e) = result {
                 if let Some(i) = choice {
@@ -280,7 +280,7 @@ impl Manager {
                     listen: port.address(),
                     target: group.candidates[0].target.into(),
                 };
-                if observe(r, false)?.1 {
+                if observe(r, false, false)?.1 {
                     return Err(Failure::Conflict);
                 }
                 if let Some(w) = self.workers.remove(&port) {

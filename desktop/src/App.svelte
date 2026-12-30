@@ -27,6 +27,7 @@
     editing = $state(false),
     kind = $state("Windows"),
     listen = $state(""),
+    probe = $state(false),
     target = $state(""),
     name = $state(""),
     profile = $state(""),
@@ -194,6 +195,7 @@
     name = row?.name || "";
     profile = row?.profile || profiles[0]?.name || "";
     listen = kind === "Windows" ? entry(row?.listen) : row.listen;
+    probe = !!row?.probe;
     target = row?.target || "";
     formError = "";
     editor.showModal();
@@ -244,6 +246,7 @@
             listen,
             target,
           ];
+    if (kind === "Windows" && probe) words.push("probe=tcp");
     if (await run(words)) {
       selected = kind === "Windows" ? "tcp/" + socket(listen) : "ssh/" + name;
       editor.close();
@@ -538,11 +541,16 @@
     <label>
       目标 IP:端口<input
         required
+        oninput={() => (probe = false)}
         bind:value={target}
         placeholder="192.0.2.1:80"
       />
     </label>
     {#if kind === "Windows"}
+      <label>
+        <input type="checkbox" bind:checked={probe} />定时尝试连接此 TCP
+        目标，仅用于显示可达性。固件升级端口请保持关闭。
+      </label>
       <label>
         关联网卡<select
           bind:value={adapter}
