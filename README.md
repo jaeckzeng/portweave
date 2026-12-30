@@ -1,6 +1,6 @@
 # PortWeave
 
-面向 Windows 网络转发与嵌入式设备调试。项目采用独立实现。当前处于工程准备期，尚无可部署的服务或安装包。
+面向 Windows 网络转发与嵌入式设备调试。项目采用独立实现。当前为 Windows x64 测试构建，尚未完成设备实测。见[安装与维护](docs/INSTALL.md)。
 
 [需求 V1.0.4](PortWeave-Requirements.md) · [架构](docs/ARCHITECTURE.md) · [决策](docs/DECISIONS.md) · [上游审查](docs/UPSTREAM-AUDIT.md) · [进度](docs/PROGRESS.md) · [交接](docs/HANDOFF.md) · [测试矩阵](docs/TEST-MATRIX.md) · [实机任务](docs/LOCAL-TEST.md) · [已知问题](docs/KNOWN-ISSUES.md)
 
@@ -8,21 +8,13 @@
 
 ## 核心开发
 
-安装 rustup 和系统链接器（Windows 使用 MSVC C++ Build Tools 与 Windows SDK）。CI 固定 Rust 1.90.0。Linux 执行 `bash scripts/setup.sh`，Windows PowerShell 执行 `./scripts/setup.ps1`。脚本为当前工具链添加 rustfmt、Clippy，再按 Cargo.lock 构建和测试核心。当前不需要桌面依赖。
+安装 rustup 和系统链接器（Windows 使用 MSVC C++ Build Tools 与 Windows SDK）。CI 固定 Rust 1.90.0。Linux 执行 `bash scripts/setup.sh`，Windows PowerShell 执行 `./scripts/setup.ps1`。脚本为当前工具链添加 rustfmt、Clippy，再按 Cargo.lock 构建和测试核心。桌面在 desktop 下运行 npm ci --ignore-scripts、npm run check、npm test、npm run build 和 npm run e2e。Playwright 需要 Chromium。
 
-提交前执行 `cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings`。CI 覆盖 Linux 和 Windows 核心库，尚不生成安装包。
+提交前执行 `cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets --locked -- -D warnings`。Windows push 构建还会测试 SCM、数据通道、桌面打包与安装维护。安装后进入 Program Files 下的 PortWeave 目录，PowerShell 请用 `.\portweave.exe` 调用下列命令。安装器不改 PATH。
 
-## P1 服务原型
+## Windows 规则
 
-Windows 下 `cargo build --locked` 生成 target/debug/portweave.exe。SCM 入口为 `portweave.exe service`，注册后的管理员终端可运行 `portweave.exe status` 查询。状态帧中的 forwarding=unavailable 表示未配置启动映射。仅 CI 使用临时服务注册，切勿将开发目录的程序注册为生产服务。
-
-## Portproxy 验证范围
-
-服务启动时支持一条显式启用的 127.0.0.1 到 127.0.0.1 的 TCP 映射。默认无配置，不变更系统。状态命令返回启动结果，尚未实现持续监控。服务停止会保留映射，必须在卸载前显式停用并验证撤销。当前仅在一次性 Windows CI 中启用，详见 [验证记录](docs/LOCAL-TEST.md)。
-
-## 多规则管理（开发中）
-
-在已注册的隔离测试服务上，管理员通过本地管道使用以下命令。入口固定为 127.0.0.1，目标为 IPv4 地址和端口。以独立端口为键。不要与旧版单规则试验键混用。
+入口可用端口号或 IPv4:端口。仅端口默认绑定回环地址。以下示例使用本机测试服务。
 
 ```powershell
 portweave set 8080 127.0.0.1:8000
@@ -34,11 +26,11 @@ portweave disable 8080
 portweave remove 8080
 ```
 
-accepted 仅表示受理。list 从后台快照读配置、期望、映射、监听、采集时间和目标可达性。未探测的目标返回 unknown。status 中的 forwarding 字段仅对应旧启动试验键。
+accepted 仅表示受理。list 从后台快照读配置、期望、映射、监听、采集时间和目标可达性。未探测的目标返回 unknown。正式安装的 status 返回 forwarding=broker。使用 events 查看最近状态变化。
 
 ## SSH 管理（开发分支）
 
-SSH 配置由 Windows 服务保存。当前支持 OpenSSH 格式的 Ed25519 私钥和 IPv4 监听。运行 `portweave key-import --allow-unattended PATH` 表示授权服务在无人登录时使用该密钥。仅在本地读取文件和询问口令。导入结果包含凭证 ID 与公钥指纹。服务端主机公钥必须从可信渠道单独核实。
+SSH 配置由 Windows 服务保存。当前支持 OpenSSH 格式的 Ed25519 私钥和 IPv4 监听。运行 `portweave key-import --session PATH` 临时解锁到服务停止。`portweave key-import --allow-unattended PATH` 表示授权服务在无人登录时使用该密钥。仅在本地读取文件和询问口令。导入结果包含凭证 ID 与公钥指纹。服务端主机公钥必须从可信渠道单独核实。
 
 以下均以 `portweave ssh` 为前缀，名称使用小写字母、数字、点、短横线或下划线。
 

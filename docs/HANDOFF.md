@@ -28,3 +28,4 @@ feat/p5-deployment，e6584a5 [首轮安装](https://github.com/jaeckzeng/portwea
 feat/p5-deployment 7f2efd6 后增加非回环入口，cargo test --workspace --locked、MSVC Clippy、前端检查与浏览器通过。追踪 release 构建、安装任务，继续日志和剩余加固。
 feat/p5-deployment 以 d42ac1d 为起点继续。运行 portweave events 或桌面服务面板查看最近状态变更。仅本机显示，含规则标识，反馈前脱敏。安装测试见 scripts/test-install.ps1。
 临时导入可在原生授权框选“否”或执行 key-import --session FILE。scripts/test-service.ps1 对照两种模式重启后的状态，托管仍须明确授权。
+安装及恢复策略见 INSTALL.md。脚本通过 PowerShell 解析和 MSVC 静态检查，新增升级授权及损坏文件修复由 Windows 安装任务复核。

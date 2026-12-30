@@ -1,6 +1,7 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
-param([ValidateSet('Install','Repair','Uninstall')][string]$Action='Install')
+param([ValidateSet('Install','Repair','Uninstall')][string]$Action='Install',
+      [ValidateSet('Preserve','CurrentUser','AdminsOnly')][string]$Control='Preserve')
 $ErrorActionPreference='Stop'
 if (![Environment]::Is64BitProcess -or [Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'Requires 64-bit Windows PowerShell' }
 $base=[Environment]::GetFolderPath('ProgramFiles')
@@ -58,7 +59,29 @@ foreach($name in $app,$engine) {
         if (!$existing -or $svc.PathName -ine $servicePaths[$name] -or (Get-ItemPropertyValue "HKLM:\SYSTEM\CurrentControlSet\Services\$name" PortWeaveOwner) -cne $owned) { throw "Service ownership uncertain ($name)" }
     } elseif ($existing) { throw "Install directory or missing service cannot be claimed ($name)" }
 }
-if($existing){Assert-Install $folder}
+$operatorPath='HKLM:\SYSTEM\CurrentControlSet\Services\PortWeave'
+$operator=$null
+if($Control -eq 'CurrentUser'){
+    $operator=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if($operator -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$'){throw 'Expected a Windows user account'}
+    Write-Output "Full PortWeave control granted to the current account ($operator) on successful installation."
+}
+$damaged=$false
+if($existing){
+    $previousOperator=Get-ItemPropertyValue $operatorPath OperatorSid -ErrorAction SilentlyContinue
+    Assert-Ordinary $folder
+    $clientFolder=Join-Path $folder 'OpenSSH-Win64'
+    if(Test-Path -LiteralPath $clientFolder){Assert-Ordinary $clientFolder}
+    foreach($file in ($files+@('manifest.json'))){
+        $current=Join-Path $folder $file
+        if(Test-Path -LiteralPath $current){Assert-Ordinary $current}
+    }
+    try {Assert-Install $folder} catch {
+        if($Action -ne 'Repair'){throw}
+        $damaged=$true
+    }
+} elseif($Action -eq 'Repair'){throw 'Repair requires an existing installation'}
+if($existing -and (Get-Process -Name portweave-desktop -ErrorAction SilentlyContinue)){throw 'Close the desktop application before maintenance'}
 if($Action -eq 'Uninstall'){
     if(!$existing){throw 'No matching installation'}
     $null=& $cli retire
@@ -82,7 +105,6 @@ foreach($file in ($files+@('manifest.json'))) {
 }
 Assert-Install $staged
 if($existing){
-    if(Get-Process -Name portweave-desktop -ErrorAction SilentlyContinue){throw 'Close the desktop application before upgrade'}
     Stop-Service PortWeave
     Stop-Service PortWeaveRoutes
     [IO.Directory]::Move($folder,$old)
@@ -113,14 +135,30 @@ try {
         $acl.SetSecurityDescriptorSddlForm($dacl,[Security.AccessControl.AccessControlSections]::Access)
         Set-Acl -Path $path -AclObject $acl
     }
+    if($Control -eq 'CurrentUser'){
+        Set-ItemProperty $operatorPath -Name OperatorSid -Value $operator
+    } elseif($Control -eq 'AdminsOnly' -and $previousOperator) {
+        Remove-ItemProperty $operatorPath -Name OperatorSid
+    }
     Start-Verified
 } catch {
     $reason=$_
     foreach($name in $app,$engine){Stop-Service $name -ErrorAction SilentlyContinue}
     foreach($name in $app,$engine){if($created -contains $name){Invoke-ScCommand @('delete',$name)}}
     if(Test-Path $folder){[IO.Directory]::Move($folder,$staged)}
-    if($existing){[IO.Directory]::Move($old,$folder);Start-Verified}
+    if($existing){
+        if($previousOperator){Set-ItemProperty $operatorPath -Name OperatorSid -Value $previousOperator}
+        else{Remove-ItemProperty $operatorPath -Name OperatorSid -ErrorAction SilentlyContinue}
+        if($damaged){
+            Write-Warning "Services stopped. Damaged files retained at $old. Re-run Repair using a verified package."
+            [IO.Directory]::Move($staged,$folder)
+        }else{
+            [IO.Directory]::Move($old,$folder)
+            Start-Verified
+        }
+    }
     throw $reason
 }
-if($existing){Remove-ProductFiles $old}
+if($damaged){Write-Warning "Damaged files retained for review at $old. Do not execute them."}
+elseif($existing){Remove-ProductFiles $old}
 Write-Output "Installed $folder"

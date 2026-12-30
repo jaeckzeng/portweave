@@ -7,6 +7,7 @@ Copy-Item "$root/target/$Profile/portweave.exe" $Stage
 Copy-Item "$root/desktop/src-tauri/target/$Profile/portweave-desktop.exe" $Stage
 Copy-Item "$root/packaging/Setup.ps1" $Stage
 Copy-Item "$root/docs/MCP.md" $Stage
+Copy-Item "$root/docs/INSTALL.md" $Stage
 & "$PSScriptRoot/prepare-openssh.ps1" -Stage $Stage
 Remove-Item -LiteralPath (Join-Path $Stage 'client.zip')
 $hashes=@{}

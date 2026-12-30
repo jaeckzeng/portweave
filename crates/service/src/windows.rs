@@ -139,7 +139,24 @@ fn service_main(_: Vec<OsString>) {
         pending.wait_hint = Duration::from_secs(25);
         pending.checkpoint = 1;
         handle.set_service_status(pending)?;
-        let mut pipe = create(PIPE, "D:P(A;;GA;;;SY)(A;;GRGW;;;BA)")?;
+        let mut policy = String::from("D:P(A;;GA;;;SY)(A;;GRGW;;;BA)");
+        if let Ok(sid) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SYSTEM\CurrentControlSet\Services\PortWeave")
+            .and_then(|k| k.get_value::<String, _>("OperatorSid"))
+        {
+            if let Some(rest) = sid.strip_prefix("S-1-5-21-") {
+                if rest.split('-').count() == 4
+                    && rest.split('-').all(|component| {
+                        component
+                            .parse::<u32>()
+                            .is_ok_and(|n| n.to_string() == component)
+                    })
+                {
+                    policy.push_str(&format!("(A;;GRGW;;;{sid})"));
+                }
+            }
+        }
+        let mut pipe = create(PIPE, &policy)?;
         let isolated = portweave::vault::service_sid()?.starts_with("S-1-5-80-");
         let (state, mut manager) = if isolated {
             ("broker".to_owned(), Ok(Proxy::Remote))
