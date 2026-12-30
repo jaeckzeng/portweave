@@ -104,7 +104,10 @@ impl Manager {
                 .set_value("McpV1", &data)
                 .map_err(|_| "MCP save failed")?;
         }
+        // Pending requests keep an empty publication forever after a policy change.
         *state = None;
+        drop(state);
+        self.state = Arc::new(RwLock::new(None));
         self.policy = next;
         self.server = server;
         self.error = None;
@@ -231,7 +234,7 @@ impl Manager {
                     interfaces,
                 }),
             });
-            if let Ok(mut current) = self.state.write() {
+            if let Ok(mut current) = self.state.try_write() {
                 *current = snapshot
             }
         }

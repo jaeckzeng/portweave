@@ -19,6 +19,17 @@ test.beforeEach(async ({ page }) => {
             "b".repeat(32) +
               " type=wifi name=57494649 up=true enabled=true connected=true",
           ].join("\n");
+        if (text === "mcp status")
+          return JSON.stringify({
+            running: true,
+            has_token: true,
+            grants: window.grants || [],
+            sources: [],
+            endpoints: {},
+          });
+        if (text.startsWith("mcp grant ")) window.grants = [args.words[2]];
+        if (text.startsWith("mcp revoke ")) window.grants = [];
+        if (text === "mcp rotate") return "f".repeat(64);
         if (text === "snapshot")
           return [
             "rules",
@@ -183,4 +194,29 @@ test("group inline candidate status, mode changes and editing preview", async ({
       ),
     )
     .toBe(true);
+});
+test("MCP grants are independent and rotation does not persist the token", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "只读 MCP" }).click();
+  const ui = page.locator("dialog[open]");
+  const group = ui.locator(".resource").filter({ hasText: "group:8554" });
+  await group.getByText("允许读取").click();
+  await expect(group.getByText("撤销授权")).toBeVisible();
+  await expect(
+    ui
+      .locator(".resource")
+      .filter({ hasText: "candidate:8554:usb" })
+      .getByText("允许读取"),
+  ).toBeVisible();
+  await group.getByText("撤销授权").click();
+  await expect(group.getByText("允许读取")).toBeVisible();
+  await ui.getByText("轮换令牌").click();
+  await ui.getByText("确认生成").click();
+  await expect(ui.getByLabel("一次性显示的令牌")).toHaveValue("f".repeat(64));
+  await ui.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(page.getByLabel("一次性显示的令牌")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => localStorage.length + sessionStorage.length),
+  ).toBe(0);
 });
