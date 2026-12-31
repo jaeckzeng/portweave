@@ -31,3 +31,4 @@ feat/p5-deployment 以 d42ac1d 为起点继续。运行 portweave events 或桌�
 安装及恢复策略见 INSTALL.md。脚本通过 PowerShell 解析和 MSVC 静态检查，新增升级授权及损坏文件修复由 Windows 安装任务复核。
 feat/p5-deployment 在 96b36cb 之上新增批量回读和独立探测。Windows 真实 TCP 探测以 scripts/test-service.ps1 的隔离回环监听为准。关注安装任务与多规则竞争。
 feat/p5-deployment 跟进 50cf768 安装回归，复核 scripts/test-install.ps1 的导出及后续升级维护。实机矩阵仍待执行。
+feat/p5-deployment 跟进 Actions 52954546896。PowerShell 两个脚本解析通过。检查无 OperatorSid 时的维护及 SSH、卸载。

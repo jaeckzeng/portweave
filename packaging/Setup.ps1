@@ -68,7 +68,7 @@ if($Control -eq 'CurrentUser'){
 }
 $damaged=$false
 if($existing){
-    $previousOperator=Get-ItemPropertyValue $operatorPath OperatorSid -ErrorAction SilentlyContinue
+    $previousOperator=(Get-Item -LiteralPath $operatorPath).GetValue("OperatorSid")
     Assert-Ordinary $folder
     $clientFolder=Join-Path $folder 'OpenSSH-Win64'
     if(Test-Path -LiteralPath $clientFolder){Assert-Ordinary $clientFolder}

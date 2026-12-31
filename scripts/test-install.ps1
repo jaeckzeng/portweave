@@ -52,7 +52,9 @@ if(!(Get-ItemPropertyValue $operatorPath OperatorSid)){throw 'Upgrade dropped ex
 $desktop=Join-Path $env:ProgramFiles 'PortWeave\portweave-desktop.exe'
 Remove-Item -LiteralPath $desktop
 & $setup -Action Repair -Control AdminsOnly
-if(!(Test-Path $desktop) -or (Get-ItemPropertyValue $operatorPath OperatorSid -ErrorAction SilentlyContinue)){throw 'Repair failed'}
+if(!(Test-Path $desktop) -or ((Get-Item -LiteralPath $operatorPath).GetValue("OperatorSid"))){throw 'Repair failed'}
+Assert-Listening
+& $setup -Action Repair
 Assert-Listening
 if(!((& $exe events) -match "tcp/127.0.0.1:$entry ")){throw 'Missing deployment transitions'}
 if ((& $exe vault-check) -ne 'vault reopened') { throw 'Virtual account decryption failed' }
