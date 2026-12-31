@@ -220,3 +220,21 @@ test("MCP grants are independent and rotation does not persist the token", async
     await page.evaluate(() => localStorage.length + sessionStorage.length),
   ).toBe(0);
 });
+
+test("local interface metadata is encoded and ports sort numerically", async ({
+  page,
+}) => {
+  await page.getByLabel("快速排序").selectOption("listenPort");
+  await expect(page.locator("tbody tr").first()).toContainText("8080");
+  await page.getByLabel("快速排序").selectOption("listenPort");
+  await expect(page.locator("tbody tr").first()).toContainText("9090");
+  await page.getByRole("button", { name: "网卡与路由" }).click();
+  const panel = page.locator("dialog[open] details").first();
+  await panel.locator("summary").click();
+  await panel.getByLabel("网卡别名").fill("LAN");
+  await panel.getByLabel("用途").fill("测试");
+  await panel.getByText("保存别名和用途").click();
+  await expect
+    .poll(() => page.evaluate(() => window.sent))
+    .toContain("label " + "a".repeat(32) + " 4c414e e6b58be8af95");
+});

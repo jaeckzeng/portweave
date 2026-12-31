@@ -201,7 +201,10 @@ export function inventory(text) {
       return {
         ...f,
         id,
-        name: decode(f.name),
+        systemName: decode(f.name),
+        alias: decode(f.alias),
+        purpose: decode(f.purpose),
+        name: [decode(f.alias), decode(f.name)].filter(Boolean).join(" · "),
         description: decode(f.description),
         ssid: decode(f.ssid),
         wifi: f.type === "wifi",

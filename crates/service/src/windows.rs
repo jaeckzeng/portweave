@@ -219,6 +219,13 @@ fn service_main(_: Vec<OsString>) {
                         _ => "error snapshot unavailable".into(),
                     };
                 }
+                if matches!(req, "list" | "ssh list") {
+                    return cached
+                        .as_ref()
+                        .map(|(rules, tunnels, _)| if req == "list" { rules } else { tunnels })
+                        .cloned()
+                        .unwrap_or_else(|| "error snapshot unavailable".into());
+                }
                 if req == "interfaces" {
                     return cached
                         .as_ref()

@@ -66,6 +66,7 @@
             r.via,
             r.blocked,
             r.nicName,
+            r.purpose,
           ]
             .join(" ")
             .toLowerCase()
@@ -129,7 +130,12 @@
         const nicName =
           network.items.find((n) => n.id === r.binding.id)?.name ||
           "网卡不可用";
-        return { ...r, nicName, detail: nicName + " · 系统路由" };
+        return {
+          ...r,
+          nicName,
+          purpose: network.items.find((n) => n.id === r.binding.id)?.purpose,
+          detail: nicName + " · 系统路由",
+        };
       });
       profiles = snap.profiles;
       const ids = new Set(rows.map((r) => r.id));
@@ -158,10 +164,18 @@
   function sort(field) {
     ascending = sortField === field ? !ascending : true;
     sortField = field;
+    const by = (r) =>
+      field === "host"
+        ? [r.left, r.right].join(" ")
+        : field === "listenPort"
+          ? r.listen.split(":").at(-1)
+          : field === "targetPort"
+            ? r.target.split(":").at(-1)
+            : r[field];
     order = [...rows]
       .sort(
         (a, b) =>
-          String(a[field]).localeCompare(String(b[field]), "zh", {
+          String(by(a)).localeCompare(String(by(b)), "zh", {
             numeric: true,
           }) * (ascending ? 1 : -1),
       )
@@ -294,6 +308,25 @@
           {k}
         </button>{/each}
       <div class="spacer"></div>
+      <select
+        aria-label="快速排序"
+        value=""
+        onchange={(e) => {
+          sort(e.currentTarget.value);
+          e.currentTarget.value = "";
+        }}
+      >
+        <option value="" disabled>
+          排序{["host", "listenPort", "targetPort"].includes(sortField)
+            ? ascending
+              ? " ↑"
+              : " ↓"
+            : ""}
+        </option>
+        <option value="host">主机</option><option value="listenPort">
+          监听端口
+        </option><option value="targetPort">目标端口</option>
+      </select>
       <input
         type="search"
         placeholder="搜索主机、IP、端口或名称"
@@ -358,7 +391,11 @@
               </td><td>{row.match}</td><td>
                 <span class={"badge " + row.tone}>● {row.status}</span>
               </td>
-              <td>{row.name || "—"}</td><td class={"mini " + row.tone}>
+              <td>
+                {row.name || row.nicName || "—"}{#if row.binding}<small>
+                    {row.purpose || "关联网卡"}
+                  </small>{/if}
+              </td><td class={"mini " + row.tone}>
                 {row.kind === "Windows" ? "□ → □" : "□ ⇢ ◇ ⇢ □"}
               </td>
             </tr>

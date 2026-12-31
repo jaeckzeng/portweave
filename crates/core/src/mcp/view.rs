@@ -53,7 +53,7 @@ impl Snapshot {
                     result.push(json!({"id":grant,"status":"policy_disabled"}));
                     continue;
                 }
-                let mut v = json!({"id":grant,"type":kind,"name":decoded(f("name")),"description":decoded(f("description")),"present":true,
+                let mut v = json!({"id":grant,"type":kind,"name":decoded(f("name")),"alias":decoded(f("alias")),"purpose":decoded(f("purpose")),"description":decoded(f("description")),"present":true,
              "enabled":boolean(f("enabled")),"up":boolean(f("up")),"connected":boolean(f("connected")),"addresses":split(f("addresses")),
              "gateways":split(f("gateways")),"dns":split(f("dns")),"dhcp4":boolean(f("dhcp4")),"mac":f("mac"),
              "metric4":f("metric4").parse::<u32>().ok(),"metric6":f("metric6").parse::<u32>().ok(),"priority":f("priority").parse::<u32>().ok(),

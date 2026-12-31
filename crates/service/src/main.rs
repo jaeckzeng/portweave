@@ -72,6 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         | "group"
                         | "mode"
                         | "priority"
+                        | "label"
                         | "associate"
                         | "unbind"
                         | "wifi"

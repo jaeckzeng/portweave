@@ -171,6 +171,8 @@ try {
         Invoke-Rule @('remove',"$p")
     }
     if ((Invoke-Rule @('list')) -ne 'rules') { throw 'Residual config' }
+    Invoke-Rule @('label',$guid,'4c414e','74657374')
+    if(!((Invoke-Rule @('interfaces')) -match "^$guid .*alias=4c414e purpose=74657374")){throw 'Adapter metadata unavailable'}
     Invoke-Rule @('priority',$guid,'10')
     Invoke-Rule @('group',"$entry",'auto',"first;127.0.0.1:$port;$guid,wired,127.0.0.0/8,same,-;off","invalid;127.0.0.1:$other;$guid,wired,192.0.2.0/24,same,-;off")
     Invoke-Rule @('enable',"$entry")

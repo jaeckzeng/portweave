@@ -402,6 +402,24 @@ impl Drop for Manager {
         }
     }
 }
+pub(crate) fn labels(guid: u128) -> (String, String) {
+    let Some(raw) = root()
+        .and_then(|k| value(&k, &format!("Label-{guid:032x}")))
+        .ok()
+        .flatten()
+    else {
+        return Default::default();
+    };
+    let Some((alias, purpose)) = raw.split_once(' ') else {
+        return Default::default();
+    };
+    let word = |field: &str| {
+        portweave_core::network::label(field)
+            .map(|v| portweave_core::network::hex(v.as_bytes()))
+            .unwrap_or_default()
+    };
+    (word(alias), word(purpose))
+}
 fn root() -> R<RegKey> {
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey(ROOT)
@@ -699,6 +717,23 @@ impl Manager {
     }
     pub fn command(&mut self, request: &str) -> R<String> {
         let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
+        if let ["label", guid, alias, purpose] = parts.as_slice() {
+            if guid.len() != 32
+                || !guid.bytes().all(|b| b.is_ascii_hexdigit())
+                || [alias, purpose]
+                    .iter()
+                    .any(|s| portweave_core::network::label(s).is_none())
+            {
+                return Err(Failure::Invalid);
+            }
+            root()?
+                .set_value(
+                    format!("Label-{}", guid.to_ascii_lowercase()),
+                    &format!("{alias} {purpose}"),
+                )
+                .map_err(|_| Failure::Journal)?;
+            return Ok("saved".into());
+        }
         if let ["priority", guid, number] = parts.as_slice() {
             if guid.len() != 32 || !guid.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(Failure::Invalid);

@@ -157,13 +157,14 @@ impl Cache {
         let mut out = format!("interfaces wifi={} sampled={time}", s.policy);
         for (id, row) in rows {
             let n = &row.interface;
+            let (alias, purpose) = crate::proxy::labels(*id);
             let priority = crate::proxy::priority(*id)
                 .map(|p| p.to_string())
                 .unwrap_or_default();
             let ssid = n.ssid.as_deref().map(hex).unwrap_or_default();
             let bssid = row.bssid.map(|v| hex(&v)).unwrap_or_default();
             let signal = row.signal.map(|x| x.to_string()).unwrap_or_default();
-            out.push_str(&format!("\n{id:032x} type={} present=true enabled={} up={} connected={} name={} description={} mac={} addresses={} gateways={} dns={} dhcp4={} metric4={} metric6={} tx={} rx={} ssid={ssid} bssid={bssid} signal={signal} priority={priority}",row.kind,n.enabled,n.up,n.connected,hex(row.name.as_bytes()),hex(row.description.as_bytes()),hex(&row.mac),join(&n.addresses),join(&row.gateways),join(&row.dns),row.dhcp_v4,row.metric_v4,row.metric_v6,row.tx,row.rx));
+            out.push_str(&format!("\n{id:032x} type={} present=true enabled={} up={} connected={} name={} description={} mac={} addresses={} gateways={} dns={} dhcp4={} metric4={} metric6={} tx={} rx={} ssid={ssid} bssid={bssid} signal={signal} priority={priority} alias={alias} purpose={purpose}",row.kind,n.enabled,n.up,n.connected,hex(row.name.as_bytes()),hex(row.description.as_bytes()),hex(&row.mac),join(&n.addresses),join(&row.gateways),join(&row.dns),row.dhcp_v4,row.metric_v4,row.metric_v6,row.tx,row.rx));
         }
         out
     }

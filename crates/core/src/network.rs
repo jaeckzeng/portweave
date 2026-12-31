@@ -323,3 +323,33 @@ fn binding_round_trip() {
         assert!(format!("{base},{invalid}").parse::<Binding>().is_err())
     }
 }
+
+/// Optional local interface metadata uses one UTF-8 hex word per field.
+pub fn label(raw: &str) -> Option<String> {
+    if raw == "-" {
+        return Some(String::new());
+    }
+    if raw.is_empty()
+        || raw.len() > 384
+        || !raw.len().is_multiple_of(2)
+        || !raw.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let bytes = (0..raw.len())
+        .step_by(2)
+        .map(|n| u8::from_str_radix(&raw[n..n + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|s| s.chars().count() <= 64 && !s.chars().any(char::is_control))
+}
+#[test]
+fn labels_validate_text_and_framing() {
+    assert_eq!(label(&hex("调试 A".as_bytes())).as_deref(), Some("调试 A"));
+    for value in ["", "ff", "a", "000a", "zz", "é"] {
+        assert!(label(value).is_none())
+    }
+    assert!(label(&"61".repeat(65)).is_none());
+}
