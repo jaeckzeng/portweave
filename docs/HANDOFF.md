@@ -33,3 +33,4 @@ feat/p5-deployment 在 96b36cb 之上新增批量回读和独立探测。Windows
 feat/p5-deployment 跟进 50cf768 安装回归，复核 scripts/test-install.ps1 的导出及后续升级维护。实机矩阵仍待执行。
 feat/p5-deployment 跟进 Actions 52954546896。PowerShell 两个脚本解析通过。检查无 OperatorSid 时的维护及 SSH、卸载。
 feat/p5-deployment 在 6dea18f 上增加 observe-stability.ps1。下一轮 Windows 安装任务验证 12 秒稳定窗口。验收入口见 LOCAL-TEST.md。
+当前测试基线 feat/p5-deployment 的 fb9ce02b1de8121794973ce7c271f667ecbd535b。[Windows x64 包](https://github.com/jaeckzeng/portweave/actions/runs/52955476251/artifacts/18325573155) 的 GitHub SHA256 为 0782441e8f53359dd74d46bc40c871056387ce01b9d53828109138afd844e5ae。按 INSTALL.md 和 LOCAL-TEST.md 在隔离测试机验收。优先检查重启无人登录、实体网卡切换、相机共存和一小时以上稳定性。不得把短时观测当作 A20 验收。
