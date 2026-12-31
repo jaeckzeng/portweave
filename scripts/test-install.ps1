@@ -43,6 +43,7 @@ if (!((& $exe list) -match 'enabled=false .*listener_ready=false')){throw 'Impor
 & $exe enable "$entry"
 Assert-Listening
 Write-Output 'Redaction and disabled restore verified'
+& (Join-Path $Stage "observe-stability.ps1") -Listener "127.0.0.1:$entry" -Seconds 12
 & $exe service restart
 if ($LASTEXITCODE) {throw 'SCM restart failed'}
 Assert-Listening
