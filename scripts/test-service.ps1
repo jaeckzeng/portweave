@@ -13,6 +13,7 @@ try {
         $expectedProbe = if ($pass -eq 1) { "vault initialized" } else { "vault reopened" }
         if ($LASTEXITCODE -ne 0 -or $probe -ne $expectedProbe) { throw "Vault probe failed" }
         if ($pass -eq 1) {
+            $env:PW_CHECK_SESSION='1'
             $capture = cargo test --locked -p portweave --bin portweave encrypted_import -- --ignored --nocapture
             if ($LASTEXITCODE) { throw 'Encrypted key import failed' }
             $summary = @($capture -match '^credential [0-9a-f]{32} ed25519 SHA256:')
@@ -22,9 +23,16 @@ try {
             }
             $identity = @($capture -match "^identity ssh-ed25519 ")[0].Substring(9)
             $reference = $summary[0].Split(' ')[1]
+            $sessionId = @($capture -match '^session credential ')[0].Split(' ')[2]
+            if ($sessionId -eq $reference -or !((& $exe ssh keys) -match "^credential $sessionId .*managed=false unlocked=true$")) {throw 'Session key unavailable'}
         } else {
             $restored = & $exe key-info $reference
             if ($LASTEXITCODE -ne 0 -or $restored -cne $summary[0]) { throw 'Credential missing after restart' }
+            if (!((& $exe ssh keys) -match "^credential $sessionId .*managed=false unlocked=false$")) {throw 'Session key did not lock'}
+            $null = & $exe key-info $sessionId 2>$null
+            if (!$LASTEXITCODE){throw 'Session secret retained'}
+            & $exe ssh key-remove $sessionId
+            if ($LASTEXITCODE){throw 'Locked credential deletion failed'}
             Write-Output 'Encrypted credential recovered and fingerprint matched after service restart'
         }
         foreach ($query in 1..2) {
@@ -123,6 +131,8 @@ try {
     Wait-Rule $entry 'true'
     Wait-Rule $other 'true'
     & "$PSScriptRoot/test-mcp.ps1" -Exe $exe -Entry $entry
+    & $exe set "0.0.0.0:$entry" "127.0.0.1:$port" 2>$null
+    if (!$LASTEXITCODE) { throw 'Wildcard overlapped loopback entry' }
     $inventory = @(Invoke-Rule @('interfaces'))
     if ($inventory[0] -notmatch '^interfaces wifi=false ') { throw 'Unexpected default Wi-Fi policy' }
     $loop = @($inventory -match ' type=loopback .*addresses=.*127\.0\.0\.1/')
@@ -138,6 +148,18 @@ try {
     Invoke-Rule @('associate',"$entry","127.0.0.1:$port","$guid,wired,127.0.0.0/8,same,-")
     Wait-Rule $entry 'true'
     Write-Output 'Associated rule withdrew and recovered independently'
+    if(!((Invoke-Rule @('list')) -match "^127[.]0[.]0[.]1:$entry .*probe=false target_reachability=not_checked")){throw 'Probing on by default'}
+    $fixture=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $fixture.Start()
+    try {
+        Invoke-Rule @('set',"$entry","127.0.0.1:$($fixture.LocalEndpoint.Port)",'probe=tcp')
+        foreach($n in 1..40){
+            $rows=Invoke-Rule @('list')
+            if($rows -match "^127[.]0[.]0[.]1:$entry .*probe=true target_reachability=reachable"){break}
+            Start-Sleep -Milliseconds 250
+        }
+        if(!$fixture.Pending() -or !($rows -match 'target_reachability=reachable')){throw 'Explicit TCP probe failed'}
+    } finally {$fixture.Stop()}
     Invoke-Rule @('disable',"$entry")
     Wait-Rule $entry 'false'
     Wait-Rule $other 'true'
@@ -149,6 +171,8 @@ try {
         Invoke-Rule @('remove',"$p")
     }
     if ((Invoke-Rule @('list')) -ne 'rules') { throw 'Residual config' }
+    Invoke-Rule @('label',$guid,'4c414e','74657374')
+    if(!((Invoke-Rule @('interfaces')) -match "^$guid .*alias=4c414e purpose=74657374")){throw 'Adapter metadata unavailable'}
     Invoke-Rule @('priority',$guid,'10')
     Invoke-Rule @('group',"$entry",'auto',"first;127.0.0.1:$port;$guid,wired,127.0.0.0/8,same,-;off","invalid;127.0.0.1:$other;$guid,wired,192.0.2.0/24,same,-;off")
     Invoke-Rule @('enable',"$entry")

@@ -197,7 +197,7 @@
     </section>
     <section>
       <div class="topheading">
-        <strong>托管凭证 · {keys.length}</strong>
+        <strong>SSH 凭证 · {keys.length}</strong>
         <button
           disabled={busy}
           onclick={() =>
@@ -208,15 +208,19 @@
       </div>
       <p>
         选择本机 OpenSSH Ed25519 文件。加密密钥在 Windows
-        对话框输入口令，核实指纹后可授权无人登录托管。
+        对话框输入口令，核实指纹后选择托管或仅本次服务解锁。临时凭证锁定后，重新导入同一文件并选择“否”即可解锁。
       </p>
       {#each keys as k}
         <article>
           <div>
             <b>
-              {k.alias || k.id} · {k.available
-                ? "已托管，可解密"
-                : "托管解密失败"}
+              {k.alias || k.id} · {!k.managed
+                ? k.available
+                  ? "临时解锁 · 服务停止后锁定"
+                  : "已锁定 · 请重新导入"
+                : k.available
+                  ? "已托管，可解密"
+                  : "托管解密失败"}
             </b>
             <small>{k.pin}</small><small>
               引用连接　{k.refs.join("、") || "无"}
@@ -232,7 +236,7 @@
             别名
           </button>
           <button
-            disabled={busy || !!k.refs.length || !k.available}
+            disabled={busy || !!k.refs.length || (k.managed && !k.available)}
             onclick={() => begin("删除凭证", k.id)}
           >
             删除
@@ -292,7 +296,7 @@
           <p>仅更改连接 {active}。请先停止关联规则。影响范围　{impact}</p>
         {/if}
         <label>
-          托管凭证<select
+          SSH 凭证<select
             required
             bind:value={key}
             onchange={() => (verified = false)}

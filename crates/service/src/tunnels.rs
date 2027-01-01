@@ -24,7 +24,7 @@ use std::{
 use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
 
 type Result<T> = std::result::Result<T, &'static str>;
-fn root(group: &str) -> Result<RegKey> {
+pub(crate) fn root(group: &str) -> Result<RegKey> {
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey(format!(r"SOFTWARE\PortWeave\SshV1\{group}"))
         .map(|p| p.0)
@@ -41,7 +41,7 @@ fn id(s: &str) -> Result<&str> {
     }
     Ok(s)
 }
-fn entries(group: &str) -> Result<BTreeMap<String, String>> {
+pub(crate) fn entries(group: &str) -> Result<BTreeMap<String, String>> {
     root(group)?
         .enum_values()
         .map(|pair| {
@@ -52,7 +52,7 @@ fn entries(group: &str) -> Result<BTreeMap<String, String>> {
         })
         .collect()
 }
-fn insert(group: &str, name: &str, text: &str) -> Result<()> {
+pub(crate) fn insert(group: &str, name: &str, text: &str) -> Result<()> {
     let key = root(group)?;
     match key.get_raw_value(id(name)?) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -237,7 +237,13 @@ fn attempt(rule: Option<&Rule>, p: &Profile, control: &Control) -> Result<()> {
     }
     let src = client::source().map_err(|_| "client-selection")?;
     let exe = Client::resolve(&src).map_err(|_| "client-unavailable-or-untrusted")?;
-    let (_, key) = credential::load(&p.credential).map_err(|_| "credential-decryption")?;
+    let (_, key) = credential::load(&p.credential).map_err(|e| {
+        if e.to_string() == "credential-locked" {
+            "credential-locked"
+        } else {
+            "credential-decryption"
+        }
+    })?;
     let agent = Agent::new(key, p.host.clone(), p.user.clone()).map_err(|_| "invalid-identity")?;
     let pin = format!(
         "{} {}",
@@ -525,6 +531,12 @@ impl Manager {
                         ));
                     }
                 }
+                for (key, pin) in
+                    credential::sessions().map_err(|_| "session catalog unavailable")?
+                {
+                    let alias = aliases.get(&key).map(String::as_str).unwrap_or("-");
+                    result.push_str(&format!("\ncredential {key} ed25519 {pin} alias={alias} profiles={} managed=false unlocked={}",references(&key)?.join(","),credential::unlocked(&key)));
+                }
                 Ok(result)
             }
             ["alias", key, name] => {
@@ -535,13 +547,15 @@ impl Manager {
                 Ok("saved".into())
             }
             ["key-remove", key] => {
-                let (bytes, _) = credential::load(key).map_err(|_| "credential unavailable")?;
                 if !references(key)?.is_empty() {
                     return Err("credential in use");
                 }
-                portweave::vault::Vault::service()
-                    .and_then(|vault| vault.remove(&bytes))
-                    .map_err(|_| "delete failed")?;
+                if !credential::remove_session(key).map_err(|_| "session removal failed")? {
+                    let (bytes, _) = credential::load(key).map_err(|_| "credential unavailable")?;
+                    portweave::vault::Vault::service()
+                        .and_then(|vault| vault.remove(&bytes))
+                        .map_err(|_| "delete failed")?;
+                }
                 let _ = root("Aliases")?.delete_value(key);
                 Ok("removed".into())
             }

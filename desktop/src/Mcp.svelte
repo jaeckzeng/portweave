@@ -1,4 +1,5 @@
 <script>
+  import { entry } from "./state.js";
   let { send, network, rows, disabled } = $props();
   let dialog = $state(),
     busy = $state(false),
@@ -19,7 +20,7 @@
   function identifier(row) {
     return row.kind !== "Windows"
       ? "ssh:" + row.name
-      : (row.group ? "group:" : "tcp:") + row.listen.split(":").at(-1);
+      : (row.group ? "group:" : "tcp:") + entry(row.listen).replace(":", "@");
   }
   let tunnels = $derived(
     rows.map((r) => ({ id: identifier(r), name: r.kind + " · " + r.listen })),
@@ -29,7 +30,7 @@
     for (const r of rows) {
       for (const c of r.candidates || [])
         all.push({
-          id: "candidate:" + r.listen.split(":").at(-1) + ":" + c.id,
+          id: "candidate:" + entry(r.listen).replace(":", "@") + ":" + c.id,
           name: "候选 " + c.id + " · " + c.target,
         });
     }

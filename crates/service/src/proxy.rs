@@ -1,4 +1,4 @@
-//! IPv4 rules with loopback listeners. Only the SCM process calls this adapter.
+//! IPv4 rules with explicit listeners. Only the SCM process calls this adapter.
 mod group;
 use crate::inventory::{Cache, Inventory};
 pub(crate) use group::priority;
@@ -23,7 +23,7 @@ use winreg::{enums::*, types::FromRegValue, RegKey};
 type R<T> = Result<T, Failure>;
 struct System {
     key: RegKey,
-    port: u16,
+    port: Entry,
     revision: u64,
 }
 
@@ -39,7 +39,7 @@ fn mapping(text: &str) -> R<Rule> {
             .ok_or(Failure::Invalid)
     };
     let r = Rule {
-        listen: endpoint(port(l)?),
+        listen: l.parse::<Entry>()?.address(),
         target: if t.contains(':') {
             let addr = t
                 .parse::<std::net::SocketAddrV4>()
@@ -56,7 +56,11 @@ fn mapping(text: &str) -> R<Rule> {
             endpoint(port(t)?)
         },
     };
-    if r.listen == r.target {
+    if r.listen == r.target
+        || (r.listen.ip().is_unspecified()
+            && r.listen.port() == r.target.port()
+            && r.target.ip().is_loopback())
+    {
         return Err(Failure::Invalid);
     }
     Ok(r)
@@ -117,7 +121,7 @@ fn deploy(key: RegKey, desired: Option<Rule>) -> R<&'static str> {
     };
     let mut sys = System {
         key,
-        port: rule.listen.port(),
+        port: Entry::new(rule.listen).ok_or(Failure::Invalid)?,
         revision,
     };
     let previous = old.map_or(Ownership::Untracked, Ownership::Confirmed);
@@ -194,7 +198,17 @@ impl System {
         Ok(())
     }
     fn mappings(&self) -> R<Vec<Rule>> {
-        let mut result = vec![];
+        MappingTable::read()?.select(self.port)
+    }
+}
+
+// Keep ambiguous records scoped to their port. Never treat malformed or
+// unsupported mappings as proof that a listener is free.
+#[derive(Default)]
+struct MappingTable(BTreeMap<u16, Vec<Option<Rule>>>);
+impl MappingTable {
+    fn read() -> R<Self> {
+        let mut table = Self::default();
         for family in ["v4tov4", "v4tov6", "v6tov4", "v6tov6"] {
             let path = format!(r"SYSTEM\CurrentControlSet\Services\PortProxy\{family}\tcp");
             let key = match RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) {
@@ -205,18 +219,72 @@ impl System {
             for pair in key.enum_values() {
                 let (name, data) = pair.map_err(|_| Failure::Read)?;
                 let (host, p) = name.rsplit_once('/').ok_or(Failure::Read)?;
-                if p.parse::<u16>().map_err(|_| Failure::Read)? != self.port {
-                    continue;
-                }
-                if family != "v4tov4" || host != "127.0.0.1" {
-                    return Err(Failure::Conflict);
-                }
-                let target = String::from_reg_value(&data).map_err(|_| Failure::Read)?;
-                let port = target.replace('/', ":");
-                result.push(mapping(&format!("{p} {port}")).map_err(|_| Failure::Conflict)?);
+                let port = p.parse::<u16>().map_err(|_| Failure::Read)?;
+                let rule = (family == "v4tov4")
+                    .then(|| {
+                        let target = String::from_reg_value(&data).ok()?.replace('/', ":");
+                        mapping(&format!("{host}:{p} {target}")).ok()
+                    })
+                    .flatten();
+                table.0.entry(port).or_default().push(rule);
+            }
+        }
+        Ok(table)
+    }
+    fn select(&self, port: Entry) -> R<Vec<Rule>> {
+        let addr = port.address();
+        let mut result = Vec::new();
+        for row in self.0.get(&addr.port()).into_iter().flatten() {
+            let rule = row.ok_or(Failure::Conflict)?;
+            if overlaps(rule.listen, addr) {
+                result.push(rule)
             }
         }
         Ok(result)
+    }
+}
+struct Batch {
+    mappings: MappingTable,
+    pid: u32,
+    sockets: Vec<(SocketAddr, u32)>,
+    at: Instant,
+}
+static OBSERVATIONS: Mutex<Option<Batch>> = Mutex::new(None);
+impl Batch {
+    fn read() -> R<Self> {
+        Ok(Self {
+            at: Instant::now(),
+            mappings: MappingTable::read()?,
+            pid: helper_pid()?,
+            sockets: listeners()?,
+        })
+    }
+    fn sample(port: Entry) -> R<Snapshot> {
+        let mut data = OBSERVATIONS.lock().map_err(|_| Failure::Read)?;
+        if data
+            .as_ref()
+            .is_none_or(|b| b.at.elapsed() >= Duration::from_millis(850))
+        {
+            *data = None;
+            *data = Some(Self::read()?);
+        }
+        data.as_ref().ok_or(Failure::Read)?.select(port)
+    }
+    fn select(&self, port: Entry) -> R<Snapshot> {
+        let mut snap = Snapshot {
+            mappings: self.mappings.select(port)?,
+            ..Default::default()
+        };
+        for &(addr, owner) in &self.sockets {
+            if overlaps(addr, port.address()) {
+                snap.listeners.push(addr);
+                if owner == self.pid {
+                    snap.verified
+                        .extend(snap.mappings.iter().filter(|r| r.listen == addr).copied());
+                }
+            }
+        }
+        Ok(snap)
     }
 }
 
@@ -234,13 +302,8 @@ fn netsh(change: Change) -> R<()> {
     let root = String::from_utf16(&dir[..n]).map_err(|_| Failure::Invalid)?;
     let mut cmd = Command::new(format!(r"{root}\netsh.exe"));
     cmd.current_dir(root)
-        .args([
-            "interface",
-            "portproxy",
-            action,
-            "v4tov4",
-            "listenaddress=127.0.0.1",
-        ])
+        .args(["interface", "portproxy", action, "v4tov4"])
+        .arg(format!("listenaddress={}", r.listen.ip()))
         .arg(format!("listenport={}", r.listen.port()));
     if action == "add" {
         cmd.arg(format!("connectaddress={}", r.target.ip()))
@@ -270,23 +333,8 @@ fn netsh(change: Change) -> R<()> {
 
 impl Backend for System {
     fn read(&mut self) -> R<Snapshot> {
-        let mappings = self.mappings()?;
-        let pid = helper_pid()?;
-        let mut snap = Snapshot {
-            mappings,
-            ..Default::default()
-        };
-        for (addr, owner) in listeners()? {
-            if addr.port() != self.port {
-                continue;
-            }
-            snap.listeners.push(addr);
-            if owner == pid {
-                snap.verified
-                    .extend(snap.mappings.iter().filter(|r| r.listen == addr).copied());
-            }
-        }
-        Ok(snap)
+        // Mutation preconditions and confirmation always bypass observation caching.
+        Batch::read()?.select(self.port)
     }
     fn apply(&mut self, c: Change) -> R<()> {
         let (verb, r) = match c {
@@ -300,7 +348,9 @@ impl Backend for System {
             Change::Install(_) if now.mappings.is_empty() && now.listeners.is_empty() => (),
             _ => return Err(Failure::Conflict),
         }
-        netsh(c)?;
+        let result = netsh(c);
+        *OBSERVATIONS.lock().map_err(|_| Failure::Read)? = None;
+        result?;
         for _ in 0..25 {
             let s = self.read()?;
             match c {
@@ -325,7 +375,7 @@ use std::{
     sync::{mpsc, Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-const ROOT: &str = r"SOFTWARE\PortWeave\RulesV1";
+const ROOT: &str = r"SOFTWARE\PortWeaveRoutes\RulesV1";
 struct Worker {
     wifi: Vec<u128>,
     stop: mpsc::Sender<()>,
@@ -340,7 +390,7 @@ impl Worker {
 }
 pub struct Manager {
     inventory: Inventory,
-    workers: BTreeMap<u16, Worker>,
+    workers: BTreeMap<Entry, Worker>,
 }
 impl Drop for Manager {
     fn drop(&mut self) {
@@ -352,14 +402,33 @@ impl Drop for Manager {
         }
     }
 }
+pub(crate) fn labels(guid: u128) -> (String, String) {
+    let Some(raw) = root()
+        .and_then(|k| value(&k, &format!("Label-{guid:032x}")))
+        .ok()
+        .flatten()
+    else {
+        return Default::default();
+    };
+    let Some((alias, purpose)) = raw.split_once(' ') else {
+        return Default::default();
+    };
+    let word = |field: &str| {
+        portweave_core::network::label(field)
+            .map(|v| portweave_core::network::hex(v.as_bytes()))
+            .unwrap_or_default()
+    };
+    (word(alias), word(purpose))
+}
 fn root() -> R<RegKey> {
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey(ROOT)
         .map(|x| x.0)
         .map_err(|_| Failure::Journal)
 }
-fn load(key: &RegKey, port: u16) -> R<(Rule, bool, Option<Binding>)> {
+fn load(key: &RegKey, port: Entry) -> R<(Rule, bool, Option<Binding>)> {
     let text = value(key, "Config")?.ok_or(Failure::Invalid)?;
+    let text = text.strip_suffix(" probe=tcp").unwrap_or(&text);
     let (flag, target) = text.split_once(' ').ok_or(Failure::Invalid)?;
     let enabled = match flag {
         "on" => true,
@@ -372,18 +441,25 @@ fn load(key: &RegKey, port: u16) -> R<(Rule, bool, Option<Binding>)> {
     };
     Ok((mapping(&format!("{port} {target}"))?, enabled, binding))
 }
-fn open(port: u16) -> R<RegKey> {
+fn open(port: Entry) -> R<RegKey> {
     root()?
         .open_subkey_with_flags(port.to_string(), KEY_READ | KEY_SET_VALUE)
         .map_err(|_| Failure::Read)
 }
 pub(crate) fn check_ssh_entry(addr: SocketAddr) -> R<()> {
-    let port = addr.port();
-    if overlaps(addr, endpoint(port)) {
-        match root()?.open_subkey(port.to_string()) {
-            Ok(key) if value(&key, "Config")?.is_some() => return Err(Failure::Conflict),
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Read),
-            _ => (),
+    if portweave::vault::service_sid()
+        .map_err(|_| Failure::Read)?
+        .starts_with("S-1-5-80-")
+    {
+        return portweave::ipc::routes(&format!("available {addr}"))
+            .map(|_| ())
+            .map_err(|_| Failure::Conflict);
+    }
+    let port = Entry::new(addr).ok_or(Failure::Invalid)?;
+    for key in root()?.enum_keys() {
+        let other = key.map_err(|_| Failure::Read)?.parse::<Entry>()?;
+        if overlaps(addr, other.address()) && value(&open(other)?, "Config")?.is_some() {
+            return Err(Failure::Conflict);
         }
     }
     if listeners()?.iter().any(|(bound, _)| overlaps(*bound, addr)) {
@@ -399,8 +475,8 @@ pub(crate) fn check_ssh_entry(addr: SocketAddr) -> R<()> {
     }
     Ok(())
 }
-fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
-    let port = r.listen.port();
+fn observe(r: Rule, enabled: bool, periodic: bool) -> R<(String, bool)> {
+    let port = Entry::new(r.listen).expect("validated IPv4 listener");
     let key = open(port)?;
     let (revision, old) = journal(&key)?;
     if old.is_some_and(|o| o.listen != r.listen) {
@@ -411,21 +487,26 @@ fn observe(r: Rule, enabled: bool) -> R<(String, bool)> {
         port,
         revision,
     };
-    let snap = sys.read()?;
+    let snap = if periodic {
+        Batch::sample(port)?
+    } else {
+        sys.read()?
+    };
     let observed = snap.mappings.first().copied();
-    if observed.is_some() && observed != old {
+    if snap.mappings.len() > 1 {
         return Err(Failure::Conflict);
     }
     let desired = enabled.then_some(r);
-    let ready = snap.verified.contains(&r);
+    let external = observed.is_some() && observed != old;
+    let ready = !external && snap.verified.contains(&r);
     let state = portweave_core::compare(desired, portweave_core::Observation::Read(observed));
     let target = observed
         .map(|m| m.target.to_string())
         .unwrap_or_else(|| "none".into());
-    let needs_repair = desired != observed || (enabled && !ready) || old != desired;
+    let needs_repair = external || desired != observed || (enabled && !ready) || old != desired;
     Ok((
         format!(
-            "observed={target} config_state={state:?} listener_ready={ready} revision={revision}"
+            "observed={target} config_state={state:?} listener_ready={ready} revision={revision} external={external}"
         ),
         needs_repair,
     ))
@@ -438,7 +519,13 @@ fn monitor(
     rx: mpsc::Receiver<()>,
     state: Arc<Mutex<String>>,
 ) {
-    let port = r.listen.port();
+    let port = Entry::new(r.listen).expect("validated IPv4 listener");
+    let probing = open(port)
+        .and_then(|key| value(&key, "Config"))
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.ends_with(" probe=tcp"));
+    let mut probe = group::Probe::default();
     let mut next = Instant::now();
     let mut delay = 1;
     let mut startup = true;
@@ -462,7 +549,7 @@ fn monitor(
             delay = 1;
             last = Some(enabled);
         }
-        let mut before = observe(r, enabled);
+        let mut before = observe(r, enabled, true);
         if (startup || matches!(before, Ok((_, true)))) && Instant::now() >= next {
             let result = open(port).and_then(|key| {
                 if load(&key, port)? != (r, configured, binding.clone()) {
@@ -473,7 +560,7 @@ fn monitor(
                 }
                 deploy(key, enabled.then_some(r))
             });
-            before = observe(r, enabled);
+            before = observe(r, enabled, false);
             error = result.err();
             if error.is_none() {
                 startup = false;
@@ -485,6 +572,9 @@ fn monitor(
         }
         let text = match before {
             Ok((line, needs)) => {
+                if line.contains("external=true") {
+                    error = Some(Failure::Conflict)
+                }
                 if !needs && !startup {
                     error = None;
                 }
@@ -499,6 +589,7 @@ fn monitor(
             .unwrap_or_default()
             .as_secs();
         let target = r.target;
+        let (health, _) = probe.sample(target, enabled && probing);
         let desired = if enabled {
             target.to_string()
         } else {
@@ -508,7 +599,7 @@ fn monitor(
             break;
         };
         *snapshot=format!(
-            "configured={target} enabled={configured} binding={network} blocked={reason} desired={desired} {text} target_reachability=unknown sampled={time}"
+            "configured={target} enabled={configured} binding={network} blocked={reason} desired={desired} {text} probe={probing} target_reachability={health} sampled={time}"
         );
         drop(snapshot);
         if !matches!(
@@ -528,8 +619,13 @@ impl Manager {
         };
         for entry in root()?.enum_keys() {
             let name = entry.map_err(|_| Failure::Read)?;
-            let port = name.parse::<u16>().map_err(|_| Failure::Invalid)?;
-            if port.to_string() != name || port == 0 {
+            let port = name.parse::<Entry>()?;
+            if port.to_string() != name
+                || manager
+                    .workers
+                    .keys()
+                    .any(|other| overlaps(other.address(), port.address()))
+            {
                 return Err(Failure::Invalid);
             }
             let key = open(port)?;
@@ -573,7 +669,7 @@ impl Manager {
             .spawn(move || monitor(r, enabled, binding, cache, rx, output))
             .map_err(|_| Failure::Read)?;
         self.workers.insert(
-            r.listen.port(),
+            Entry::new(r.listen).ok_or(Failure::Invalid)?,
             Worker {
                 wifi,
                 stop,
@@ -584,8 +680,60 @@ impl Manager {
         self.update_demand(self.inventory.cache.policy());
         Ok(())
     }
+    pub fn withdraw(&mut self, retire: bool) -> R<()> {
+        for w in self.workers.values() {
+            let _ = w.stop.send(());
+        }
+        for w in std::mem::take(&mut self.workers).into_values() {
+            w.shutdown()
+        }
+        self.update_demand(false);
+        let mut result = Ok(());
+        for entry in root()?.enum_keys() {
+            let port = entry.map_err(|_| Failure::Read)?.parse::<Entry>()?;
+            let attempt = (|| {
+                let key = open(port)?;
+                if let Some(text) = value(&key, "Config")? {
+                    if retire {
+                        let (_, spec) = text.split_once(' ').ok_or(Failure::Invalid)?;
+                        key.set_value("Config", &format!("off {spec}"))
+                            .map_err(|_| Failure::Journal)?;
+                    }
+                    if journal(&key)?.1.is_some_and(|r| r.listen != port.address()) {
+                        return Err(Failure::Uncertain);
+                    }
+                    deploy(key, None)?;
+                    if journal(&open(port)?)?.1.is_some() {
+                        return Err(Failure::Uncertain);
+                    }
+                }
+                Ok(())
+            })();
+            if attempt.is_err() {
+                result = attempt
+            }
+        }
+        result
+    }
     pub fn command(&mut self, request: &str) -> R<String> {
         let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
+        if let ["label", guid, alias, purpose] = parts.as_slice() {
+            if guid.len() != 32
+                || !guid.bytes().all(|b| b.is_ascii_hexdigit())
+                || [alias, purpose]
+                    .iter()
+                    .any(|s| portweave_core::network::label(s).is_none())
+            {
+                return Err(Failure::Invalid);
+            }
+            root()?
+                .set_value(
+                    format!("Label-{}", guid.to_ascii_lowercase()),
+                    &format!("{alias} {purpose}"),
+                )
+                .map_err(|_| Failure::Journal)?;
+            return Ok("saved".into());
+        }
         if let ["priority", guid, number] = parts.as_slice() {
             if guid.len() != 32 || !guid.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(Failure::Invalid);
@@ -599,6 +747,10 @@ impl Manager {
                 .map_err(|_| Failure::Journal)?;
             return Ok("saved".into());
         }
+        if parts == ["retire"] {
+            self.withdraw(true)?;
+            return Ok("retired".into());
+        }
         if parts == ["interfaces"] {
             return Ok(self.inventory.cache.list());
         }
@@ -609,6 +761,10 @@ impl Manager {
             self.update_demand(*mode == "on");
             return Ok("accepted".into());
         }
+        if let ["available", address] = parts.as_slice() {
+            check_ssh_entry(address.parse().map_err(|_| Failure::Invalid)?)?;
+            return Ok("available".into());
+        }
         if parts == ["list"] {
             let mut out = String::from("rules");
             for (port, w) in &self.workers {
@@ -617,27 +773,59 @@ impl Manager {
                 } else {
                     w.state.lock().map_err(|_| Failure::Read)?.clone()
                 };
-                out.push_str(&format!("\n127.0.0.1:{port} {state}"));
+                out.push_str(&format!("\n{} {state}", port.address()));
             }
             return Ok(out);
         }
         let [op, listen, rest @ ..] = parts.as_slice() else {
             return Err(Failure::Invalid);
         };
-        let port = listen
-            .parse::<u16>()
-            .ok()
-            .filter(|x| *x > 0)
-            .ok_or(Failure::Invalid)?;
+        let port = listen.parse::<Entry>()?;
+        if self
+            .workers
+            .keys()
+            .any(|k| *k != port && overlaps(k.address(), port.address()))
+        {
+            return Err(Failure::Conflict);
+        }
         let current = match root()?.open_subkey(port.to_string()) {
             Ok(key) => value(&key, "Config")?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             _ => return Err(Failure::Read),
         };
+        if matches!(*op, "restore-rule" | "restore-group") && current.is_some() {
+            return Err(Failure::Conflict);
+        }
+        if *op == "restore-group" {
+            return self.group_command(port, "group", rest, None);
+        }
         if *op == "group" || current.as_deref().is_some_and(|s| s.contains(" group ")) {
             return self.group_command(port, op, rest, current.as_deref());
         }
+        let (rest, probing) = match (*op, rest) {
+            ("set" | "associate" | "restore-rule", [args @ .., "probe=tcp"]) => (args, true),
+            ("enable" | "disable" | "unbind", _) => (
+                rest,
+                current.as_ref().is_some_and(|s| s.ends_with(" probe=tcp")),
+            ),
+            _ => (rest, false),
+        };
         let (r, enabled, binding) = match (*op, rest) {
+            ("restore-rule", [target, raw]) => {
+                if crate::tunnels::reserves(port.address()).map_err(|_| Failure::Read)? {
+                    return Err(Failure::Conflict);
+                }
+                let binding = if *raw == "-" {
+                    None
+                } else {
+                    let b = raw.parse::<Binding>().map_err(|_| Failure::Invalid)?;
+                    if !self.inventory.cache.validate(&b) {
+                        return Err(Failure::Invalid);
+                    }
+                    Some(b)
+                };
+                (mapping(&format!("{port} {target}"))?, false, binding)
+            }
             ("set", [target]) => {
                 let old = match root()?.open_subkey(port.to_string()) {
                     Ok(key) if value(&key, "Config")?.is_some() => load(&key, port)?.2,
@@ -665,7 +853,7 @@ impl Manager {
             ("enable" | "disable" | "remove", []) => {
                 let (r, on, binding) = load(&open(port)?, port)?;
                 if *op == "remove" {
-                    if on || observe(r, false)?.1 {
+                    if on || observe(r, false, false)?.1 {
                         return Err(Failure::Conflict);
                     }
                     if let Some(worker) = self.workers.remove(&port) {
@@ -714,6 +902,11 @@ impl Manager {
         let suffix = binding
             .as_ref()
             .map_or_else(String::new, |v| format!(" {v}"));
+        let suffix = if probing {
+            format!("{suffix} probe=tcp")
+        } else {
+            suffix
+        };
         key.set_value(
             "Config",
             &format!(
@@ -732,13 +925,35 @@ impl Manager {
 mod tests {
     use super::*;
     #[test]
-    fn loopback_only_distinct_numeric_ports() {
+    fn batch_filters_by_listener_and_verifies_identity() {
+        let rule = mapping("8822 192.0.2.1:80").unwrap();
+        let mut batch = Batch {
+            mappings: MappingTable::default(),
+            pid: 9,
+            sockets: vec![(rule.listen, 7)],
+            at: Instant::now(),
+        };
+        batch.mappings.0.insert(8822, vec![Some(rule)]);
+        batch.mappings.0.insert(8823, vec![None]);
+        let entry = Entry::new(rule.listen).unwrap();
+        assert!(batch.select(entry).unwrap().verified.is_empty());
+        batch.pid = 7;
+        assert!(batch.select(entry).unwrap().verified.contains(&rule));
+        assert!(batch.select("8823".parse().unwrap()).is_err());
+        assert!(batch
+            .select("8824".parse().unwrap())
+            .unwrap()
+            .mappings
+            .is_empty());
+    }
+    #[test]
+    fn distinct_numeric_ports() {
         for input in [
             "0 80",
             "80 80",
             "80 65536",
             "80 -1",
-            "127.0.0.1:80 21",
+            "0.0.0.0:80 80",
             "80 81 extra",
             "80 81&whoami",
             "80 82\n",

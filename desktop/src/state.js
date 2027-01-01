@@ -39,6 +39,7 @@ export function parse(text, now = Date.now()) {
       binding: readBinding(f.binding),
       group: f.group,
       chosen: f.selected,
+      probe: f.probe === "true",
       reach: stale ? "已过期" : reachability(f.target_reachability),
       candidates: f.candidates?.split("|").map((text) => {
         const [id, target, binding, probe, priority, reason, health] =
@@ -49,7 +50,11 @@ export function parse(text, now = Date.now()) {
           binding: readBinding(binding),
           probe: probe === "tcp",
           priority,
-          reason: stale ? "已过期" : networkReason(reason),
+          reason: stale
+            ? "已过期"
+            : reason === "Eligible"
+              ? "ok"
+              : networkReason(reason),
           reach: stale ? "已过期" : reachability(health),
         };
       }),
@@ -130,7 +135,7 @@ export function parse(text, now = Date.now()) {
 export function action(row, verb) {
   const tcp = row.kind === "Windows";
   return tcp
-    ? [verb, row.listen.split(":").at(-1)]
+    ? [verb, entry(row.listen)]
     : [
         "ssh",
         { enable: "start", disable: "stop", remove: "remove" }[verb],
@@ -156,7 +161,10 @@ export function credentials(frame) {
       !/^[a-f0-9]{32}$/.test(id) ||
       !pin ||
       f.profiles === undefined ||
-      f.managed !== "true"
+      !(
+        f.managed === "true" ||
+        (f.managed === "false" && ["true", "false"].includes(f.unlocked))
+      )
     )
       throw Error("凭证数据不完整");
     return {
@@ -165,7 +173,10 @@ export function credentials(frame) {
       pin,
       alias: f.alias === "-" ? "" : f.alias,
       refs: f.profiles ? f.profiles.split(",") : [],
-      available: pin.startsWith("SHA256:"),
+      managed: f.managed === "true",
+      available:
+        pin.startsWith("SHA256:") &&
+        (f.managed === "true" || f.unlocked === "true"),
     };
   });
 }
@@ -194,7 +205,10 @@ export function inventory(text) {
       return {
         ...f,
         id,
-        name: decode(f.name),
+        systemName: decode(f.name),
+        alias: decode(f.alias),
+        purpose: decode(f.purpose),
+        name: [decode(f.alias), decode(f.name)].filter(Boolean).join(" · "),
         description: decode(f.description),
         ssid: decode(f.ssid),
         wifi: f.type === "wifi",
@@ -248,4 +262,11 @@ export function reachability(value) {
       unknown: "未知",
     }[value] || "未探测"
   );
+}
+
+export function entry(value) {
+  return value?.replace(/^127\.0\.0\.1:/, "") || "";
+}
+export function socket(value) {
+  return value.includes(":") ? value : "127.0.0.1:" + value;
 }

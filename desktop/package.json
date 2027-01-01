@@ -12,6 +12,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@lucide/svelte": "^1.98.0",
     "@tauri-apps/api": "^2.8.0",
     "svelte": "^5.37.0"
   },

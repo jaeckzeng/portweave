@@ -89,6 +89,7 @@ mod tests {
     }
 }
 pub mod agent;
+pub mod backup;
 pub mod mcp;
 pub mod network;
 pub mod portproxy;

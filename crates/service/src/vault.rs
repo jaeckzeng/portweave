@@ -57,7 +57,7 @@ unsafe fn copy_string(ptr: *const u16) -> OsString {
     OsString::from_wide(std::slice::from_raw_parts(ptr, len))
 }
 
-pub(crate) fn service_sid() -> Result<String> {
+pub fn service_sid() -> Result<String> {
     // SAFETY: query the process token (not an impersonated thread); keep storage aligned and alive.
     unsafe {
         let mut raw = null_mut();

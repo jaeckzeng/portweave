@@ -22,3 +22,15 @@ feat/p3-scheduling 基于 b09357c。Linux 25 项通过，MSVC Clippy 通过。�
 feat/p3-scheduling PR #4。360cfbc [Windows 服务测试](https://github.com/jaeckzeng/portweave/actions/runs/52822426858) 通过。桌面 npm run build、3 单测和 4 项 Chromium 模拟 IPC 通过。跟进 P4 授权、只读 MCP 和 P5 安装恢复。
 feat/p4-mcp 基线 4bef26a。跟踪 Windows test-mcp.ps1，继续桌面授权、客户端模板、细化撤销和安全验证。尚未通知本机测试。
 feat/p4-mcp PR #5，Windows [7a20263](https://github.com/jaeckzeng/portweave/actions/runs/52824056125) 服务已通过。桌面 npm run check、构建、5 项浏览器通过。继续 P5 服务控制、配置和部署，按 KNOWN-ISSUES.md 补足限制。
+feat/p5-deployment 基线 594c6c2。MSVC Clippy 与 PowerShell 语法检查通过。跟进 desktop 中独立安装测试，待实现服务维护、日志迁移、备份和发布包。
+feat/p5-deployment，e6584a5 后新增 service status/start/stop/restart。MSVC Clippy、前端检查、构建和 5 项浏览器验证通过。核对 desktop 安装步骤及产物，继续补齐配置和诊断。
+feat/p5-deployment，e6584a5 [首轮安装](https://github.com/jaeckzeng/portweave/actions/runs/52825025297) 通过。后续 release 构建验证安装后的 SSH 和备份。cargo test --workspace --locked 29 项及 Windows Clippy 通过。
+feat/p5-deployment 7f2efd6 后增加非回环入口，cargo test --workspace --locked、MSVC Clippy、前端检查与浏览器通过。追踪 release 构建、安装任务，继续日志和剩余加固。
+feat/p5-deployment 以 d42ac1d 为起点继续。运行 portweave events 或桌面服务面板查看最近状态变更。仅本机显示，含规则标识，反馈前脱敏。安装测试见 scripts/test-install.ps1。
+临时导入可在原生授权框选“否”或执行 key-import --session FILE。scripts/test-service.ps1 对照两种模式重启后的状态，托管仍须明确授权。
+安装及恢复策略见 INSTALL.md。脚本通过 PowerShell 解析和 MSVC 静态检查，新增升级授权及损坏文件修复由 Windows 安装任务复核。
+feat/p5-deployment 在 96b36cb 之上新增批量回读和独立探测。Windows 真实 TCP 探测以 scripts/test-service.ps1 的隔离回环监听为准。关注安装任务与多规则竞争。
+feat/p5-deployment 跟进 50cf768 安装回归，复核 scripts/test-install.ps1 的导出及后续升级维护。实机矩阵仍待执行。
+feat/p5-deployment 跟进 Actions 52954546896。PowerShell 两个脚本解析通过。检查无 OperatorSid 时的维护及 SSH、卸载。
+feat/p5-deployment 在 6dea18f 上增加 observe-stability.ps1。下一轮 Windows 安装任务验证 12 秒稳定窗口。验收入口见 LOCAL-TEST.md。
+当前测试基线 feat/p5-deployment 的 fb9ce02b1de8121794973ce7c271f667ecbd535b。[Windows x64 包](https://github.com/jaeckzeng/portweave/actions/runs/52955476251/artifacts/18325573155) 的 GitHub SHA256 为 0782441e8f53359dd74d46bc40c871056387ce01b9d53828109138afd844e5ae。按 INSTALL.md 和 LOCAL-TEST.md 在隔离测试机验收。优先检查重启无人登录、实体网卡切换、相机共存和一小时以上稳定性。不得把短时观测当作 A20 验收。

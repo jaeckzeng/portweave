@@ -10,11 +10,15 @@ async fn manage(words: Vec<String>) -> Result<String, String> {
         return Err("参数无效".into());
     }
     match words[0].as_str() {
-        "snapshot" | "mcp" | "group" | "mode" | "priority" | "associate" | "unbind" | "wifi"
-        | "interfaces" | "set" | "disable" | "enable" | "remove" | "ssh" => (),
+        "service" | "events" | "snapshot" | "mcp" | "group" | "mode" | "priority" | "label"
+        | "associate" | "unbind" | "wifi" | "interfaces" | "set" | "disable" | "enable"
+        | "remove" | "ssh" => (),
         _ => return Err("操作不受支持".into()),
     }
     tauri::async_runtime::spawn_blocking(move || {
+        if words[0] == "service" && words.len() == 2 {
+            return portweave::ipc::maintenance(&words[1]).map_err(|e| e.to_string());
+        }
         portweave::ipc::exchange(words.join(" ").as_bytes()).map_err(|e| e.to_string())
     })
     .await

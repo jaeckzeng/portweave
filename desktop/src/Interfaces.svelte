@@ -1,4 +1,8 @@
 <script>
+  import Adapter from "./Adapter.svelte";
+  import { encode } from "./state.js";
+  let aliases = $state({}),
+    purposes = $state({});
   let { network, run, disabled } = $props();
   let draft = $state({});
   let dialog = $state(),
@@ -46,13 +50,45 @@
     {#each network.items as nic (nic.id)}
       <details>
         <summary>
-          <strong>{nic.name}</strong>　{nic.type} · {nic.enabled !== "true"
+          <span class="icon-text">
+            <Adapter wifi={nic.wifi} name={nic.name} />
+            <strong>{nic.name}</strong>
+          </span>　{nic.type} · {nic.enabled !== "true"
             ? "已禁用"
             : nic.up === "true" && nic.connected === "true"
               ? "已连接"
               : "未连接"}
         </summary>
         <small>{nic.description} · {nic.id}</small>
+        <form
+          onsubmit={async (e) => {
+            e.preventDefault();
+            status = (await run([
+              "label",
+              nic.id,
+              encode((aliases[nic.id] ?? nic.alias).trim()) || "-",
+              encode((purposes[nic.id] ?? nic.purpose).trim()) || "-",
+            ]))
+              ? "已保存别名和用途"
+              : "保存失败";
+          }}
+        >
+          <label>
+            网卡别名<input
+              maxlength="64"
+              value={aliases[nic.id] ?? nic.alias}
+              oninput={(e) => (aliases[nic.id] = e.currentTarget.value)}
+            />
+          </label>
+          <label>
+            用途<input
+              maxlength="64"
+              value={purposes[nic.id] ?? nic.purpose}
+              oninput={(e) => (purposes[nic.id] = e.currentTarget.value)}
+            />
+          </label>
+          <button {disabled}>保存别名和用途</button>
+        </form>
         <form
           onsubmit={async (e) => {
             e.preventDefault();
