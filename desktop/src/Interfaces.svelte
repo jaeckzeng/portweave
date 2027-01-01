@@ -1,4 +1,5 @@
 <script>
+  import Adapter from "./Adapter.svelte";
   import { encode } from "./state.js";
   let aliases = $state({}),
     purposes = $state({});
@@ -49,7 +50,10 @@
     {#each network.items as nic (nic.id)}
       <details>
         <summary>
-          <strong>{nic.name}</strong>　{nic.type} · {nic.enabled !== "true"
+          <span class="icon-text">
+            <Adapter wifi={nic.wifi} name={nic.name} />
+            <strong>{nic.name}</strong>
+          </span>　{nic.type} · {nic.enabled !== "true"
             ? "已禁用"
             : nic.up === "true" && nic.connected === "true"
               ? "已连接"

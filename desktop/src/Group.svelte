@@ -1,4 +1,6 @@
 <script>
+  import Plus from "@lucide/svelte/icons/plus";
+  import ArrowRight from "@lucide/svelte/icons/arrow-right";
   import { encode, entry, socket } from "./state.js";
   let { network, run, disabled, row = null, rows = [] } = $props();
   let dialog = $state(),
@@ -152,15 +154,17 @@
           </small>{/if}
       </fieldset>
     {/each}
-    <button type="button" onclick={add}>＋ 增加候选</button>
+    <button type="button" onclick={add}><Plus size={15} /> 增加候选</button>
     {#if port.includes(":") && !port.startsWith("127.")}
       <p class="danger">非回环端口可能向其他设备开放，请检查业务防火墙。</p>
     {/if}
     <h3>配置预览 · 尚未部署</h3>
     {#each candidates as c}<p>
-        本机 {socket(port || "—")} → {c.id} · {options.find(
-          (n) => n.id === c.adapter,
-        )?.name || "未选择"} → {c.target || "—"}
+        本机 {socket(port || "—")}
+        <ArrowRight size={14} />
+        {c.id} · {options.find((n) => n.id === c.adapter)?.name || "未选择"}
+        <ArrowRight size={14} />
+        {c.target || "—"}
       </p>{/each}
     {#if error}<p class="danger">{error}</p>{/if}
     <div class="actions">

@@ -1,4 +1,20 @@
 <script>
+  import Adapter from "./Adapter.svelte";
+  import ArrowDown from "@lucide/svelte/icons/arrow-down";
+  import ArrowUp from "@lucide/svelte/icons/arrow-up";
+  import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
+  import ArrowRight from "@lucide/svelte/icons/arrow-right";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import CornerDownRight from "@lucide/svelte/icons/corner-down-right";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import Server from "@lucide/svelte/icons/server";
+  import Terminal from "@lucide/svelte/icons/terminal";
+  import Plus from "@lucide/svelte/icons/plus";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import CirclePause from "@lucide/svelte/icons/circle-pause";
+  import CircleX from "@lucide/svelte/icons/circle-x";
   import { entry, socket } from "./state.js";
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -276,7 +292,10 @@
   <Service {send} {refresh} />
   <Mcp {rows} {network} {send} disabled={!connected || pending} />
   <span class={["signal", { online: connected }]}>
-    ●　{connected ? "服务在线" : "服务未连接"}
+    {#if connected}<CircleCheck size={15} />{:else}<CircleAlert
+        size={15}
+      />{/if}
+    {connected ? "服务在线" : "服务未连接"}
   </span><small>{last ? "更新于 " + last : "等待快照"}</small>
 </header>
 <main>
@@ -296,7 +315,7 @@
       disabled={!connected || pending}
       onclick={() => edit(null)}
     >
-      ＋　新建规则
+      <Plus size={16} /> 新建规则
     </button>
   </section>
   <section class="card listing">
@@ -319,8 +338,8 @@
         <option value="" disabled>
           排序{["host", "listenPort", "targetPort"].includes(sortField)
             ? ascending
-              ? " ↑"
-              : " ↓"
+              ? " 升序"
+              : " 降序"
             : ""}
         </option>
         <option value="host">主机</option><option value="listenPort">
@@ -345,7 +364,11 @@
               <th>
                 <button onclick={() => sort(col[0])}>
                   {col[1]}
-                  {sortField === col[0] ? (ascending ? "↑" : "↓") : "↕"}
+                  {#if sortField !== col[0]}<ArrowUpDown
+                      size={13}
+                    />{:else if ascending}<ArrowUp size={13} />{:else}<ArrowDown
+                      size={13}
+                    />{/if}
                 </button>
               </th>
             {/each}
@@ -365,7 +388,8 @@
               </td>
               <td>
                 <b class="mono">
-                  → {row.observed &&
+                  <ArrowRight size={14} />
+                  {row.observed &&
                   !["none", "unknown"].includes(row.observed) &&
                   row.match !== "已过期"
                     ? row.observed
@@ -386,23 +410,58 @@
                         ? expanded.filter((id) => id !== row.id)
                         : [...expanded, row.id])}
                   >
-                    {expanded.includes(row.id) ? "▾" : "▸"} 互斥组
+                    {#if expanded.includes(row.id)}<ChevronDown
+                        size={14}
+                      />{:else}<ChevronRight size={14} />{/if} 互斥组
                   </button>{:else}{row.kind}{/if}
               </td><td>{row.match}</td><td>
-                <span class={"badge " + row.tone}>● {row.status}</span>
+                <span class={"badge " + row.tone}>
+                  {#if row.tone === "green"}<CircleCheck
+                      size={14}
+                    />{:else if row.tone === "red"}<CircleX
+                      size={14}
+                    />{:else if row.tone === "gray"}<CirclePause
+                      size={14}
+                    />{:else}<CircleAlert size={14} />{/if}
+                  {row.status}
+                </span>
               </td>
               <td>
                 {row.name || row.nicName || "—"}{#if row.binding}<small>
                     {row.purpose || "关联网卡"}
                   </small>{/if}
               </td><td class={"mini " + row.tone}>
-                {row.kind === "Windows" ? "□ → □" : "□ ⇢ ◇ ⇢ □"}
+                <span
+                  class="route-icons"
+                  title={row.kind === "SSH-R"
+                    ? "远程监听 → SSH → 本机目标"
+                    : row.kind === "SSH-L"
+                      ? "本机监听 → SSH → 远端目标"
+                      : "本机监听 → 目标设备"}
+                >
+                  {#if row.kind === "SSH-R"}<Server />{:else}<Monitor />{/if}
+                  <ArrowRight />
+                  {#if row.kind !== "Windows"}<Terminal /><ArrowRight />{/if}
+                  {#if row.kind === "SSH-R"}<Monitor />{:else}<Server />{/if}
+                </span>
               </td>
             </tr>
             {#if row.group && expanded.includes(row.id)}
               {#each row.candidates as c}
                 <tr>
-                  <td>↳ {c.id}</td><td>{c.target}</td><td>{c.nic}</td><td>
+                  <td>
+                    <span class="icon-text">
+                      <CornerDownRight size={16} />
+                      {c.id}
+                    </span>
+                  </td><td>
+                    {c.target}
+                  </td><td>
+                    <span class="icon-text">
+                      <Adapter wifi={c.binding?.wifi} name={c.nic} />
+                      {c.nic}
+                    </span>
+                  </td><td>
                     优先级 {c.priority}
                   </td><td>
                     {c.reason !== "ok"
@@ -462,6 +521,11 @@
             onchange={(e) =>
               run(["mode", entry(current.listen), e.currentTarget.value])}
           >
+            {#if !["auto", "hold"].includes(current.group) && !current.candidates.some((c) => "lock:" + c.id === current.group)}
+              <option disabled value={current.group}>
+                未知模式（{current.group}）
+              </option>
+            {/if}
             <option value="auto">自动优先级</option><option value="hold">
               保持当前
             </option>

@@ -50,7 +50,11 @@ export function parse(text, now = Date.now()) {
           binding: readBinding(binding),
           probe: probe === "tcp",
           priority,
-          reason: stale ? "已过期" : networkReason(reason),
+          reason: stale
+            ? "已过期"
+            : reason === "Eligible"
+              ? "ok"
+              : networkReason(reason),
           reach: stale ? "已过期" : reachability(health),
         };
       }),
